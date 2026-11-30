@@ -56,8 +56,16 @@ class LeaveController extends Controller
             return response()->json(['message' => 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.'], 422);
         }
 
-        // Hitung jumlah_hari secara otoritatif di server agar tidak dapat dimanipulasi menjadi nilai negatif
-        $jmlHari = max(1, (int) ($startCarbon->diffInDays($endCarbon) + 1));
+        // Hitung jumlah_hari kerja secara otoritatif di server (mengecualikan hari libur akhir pekan Sabtu & Minggu)
+        $curr = $startCarbon->copy();
+        $workDays = 0;
+        while ($curr->lte($endCarbon)) {
+            if (! $curr->isWeekend()) {
+                $workDays++;
+            }
+            $curr->addDay();
+        }
+        $jmlHari = max(1, $workDays);
 
         $alasan = trim((string) $request->input('alasan', $request->input('reason', '')));
         if ($alasan === '') {
@@ -211,13 +219,6 @@ class LeaveController extends Controller
 
         $leave = LeaveRequest::findOrFail($id);
 
-        // Admin biasa tidak boleh menyetujui pengajuan izin miliknya sendiri
-        if ($leave->pengguna_id === $admin->id && $adminRole !== 'SUPER_ADMIN') {
-            return response()->json([
-                'message' => 'Operasi ditolak: Anda tidak dapat menyetujui pengajuan izin milik sendiri.',
-            ], 403);
-        }
-
         // Idempotency guard agar kuota cuti tidak terpotong dua kali
         if (strtoupper((string) $leave->status_pengajuan) === 'APPROVED') {
             return response()->json([
@@ -288,12 +289,6 @@ class LeaveController extends Controller
         }
 
         $leave = LeaveRequest::findOrFail($id);
-
-        if ($leave->pengguna_id === $admin->id && $adminRole !== 'SUPER_ADMIN') {
-            return response()->json([
-                'message' => 'Operasi ditolak: Anda tidak dapat menolak pengajuan izin milik sendiri.',
-            ], 403);
-        }
 
         $reason = $request->input('alasan', $request->input('reason'));
 
