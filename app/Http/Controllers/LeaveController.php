@@ -86,11 +86,12 @@ class LeaveController extends Controller
         $tipeLampiran = InputSanitizer::truncateStr(is_string($tipeLampiranRaw) ? $tipeLampiranRaw : null, 50);
         [, $boundedFotoKaryawan] = InputSanitizer::boundTextMediaUrl($user->foto_profil);
 
-        // Cek dan cegah duplikasi perizinan yang sama persis
+        // Cek dan cegah duplikasi perizinan aktif (PENDING / APPROVED) yang sama persis
         $existing = LeaveRequest::where('pengguna_id', $user->id)
             ->where('tanggal_mulai', $tglMulai)
             ->where('tanggal_selesai', $tglSelesai)
             ->where('kategori_izin', $kategori)
+            ->whereIn('status_pengajuan', ['PENDING', 'APPROVED'])
             ->first();
 
         if ($existing) {
@@ -110,7 +111,7 @@ class LeaveController extends Controller
             'pengguna_id' => $user->id,
             'nama_karyawan' => InputSanitizer::truncateStr($user->nama, 255) ?? $user->nama,
             'foto_karyawan' => $boundedFotoKaryawan,
-            'divisi' => $user->divisi,
+            'divisi' => InputSanitizer::truncateStr($user->divisi, 100),
             'kategori_izin' => $kategori,
             'tanggal_mulai' => $tglMulai,
             'tanggal_selesai' => $tglSelesai,
