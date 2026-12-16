@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\EmailController;
-use App\Models\AttendanceRecord;
 use App\Models\ChatMessage;
 use App\Models\ChatTopic;
 use App\Models\KanbanTask;
@@ -27,9 +26,13 @@ class SecurityAuditTest extends TestCase
     use RefreshDatabase;
 
     private User $superAdmin;
+
     private User $admin;
+
     private User $employee;
+
     private User $otherEmployee;
+
     private User $pendingUser;
 
     protected function setUp(): void
@@ -702,30 +705,9 @@ class SecurityAuditTest extends TestCase
         ])->assertStatus(200);
     }
 
-    public function test_forgot_password_self_service_and_admin_reset_password(): void
+    public function test_admin_reset_password_rules(): void
     {
-        // 1. Reset mandiri gagal jika nama tidak cocok
-        $this->postJson('/api/forgot-password', [
-            'email' => $this->employee->email,
-            'nama' => 'Nama Yang Salah',
-            'password' => 'PasswordBaru123',
-        ])->assertStatus(404);
-
-        // 2. Reset mandiri sukses jika email dan nama cocok persis (case-insensitive)
-        $this->postJson('/api/forgot-password', [
-            'email' => strtolower($this->employee->email),
-            'nama' => $this->employee->nama,
-            'password' => 'PasswordBaru123',
-        ])->assertStatus(200);
-
-        // Login dengan password baru wajib sukses
-        $loginRes = $this->postJson('/api/login', [
-            'email' => $this->employee->email,
-            'password' => 'PasswordBaru123',
-        ])->assertStatus(200);
-        $this->assertNotEmpty($loginRes->json('token'));
-
-        // 3. Admin mereset password karyawan target
+        // 1. Admin mereset password karyawan target
         Sanctum::actingAs($this->admin);
         $this->postJson("/api/users/{$this->employee->id}/reset-password", [
             'password' => 'PasswordDariAdmin456',
@@ -738,7 +720,7 @@ class SecurityAuditTest extends TestCase
         ])->assertStatus(200);
         $this->assertNotEmpty($adminResetLogin->json('token'));
 
-        // 4. Admin biasa dilarang mereset password Super Admin
+        // 2. Admin biasa dilarang mereset password Super Admin
         $this->postJson("/api/users/{$this->superAdmin->id}/reset-password", [
             'password' => 'HackerSuperAdmin123',
         ])->assertStatus(403);

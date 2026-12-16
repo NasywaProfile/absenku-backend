@@ -162,6 +162,16 @@ Tabel standar resmi dari **Laravel Sanctum** untuk pengelolaan token otentikasi 
 
 ---
 
+### 10. Tabel: `reset_kata_sandi`
+Menyimpan kode verifikasi sementara untuk reset kata sandi mandiri (`POST /api/forgot-password/request-code` lalu `POST /api/forgot-password`).
+* **`email`** (`VARCHAR(255)`, Primary Key) : Email akun yang meminta reset.
+* **`kode_hash`** (`VARCHAR(255)`) : Hash bcrypt dari kode 6 digit yang dikirim ke email (kode asli tidak pernah disimpan).
+* **`percobaan`** (`TINYINT`) : Jumlah percobaan kode yang salah; kode hangus setelah 5 kali salah.
+* **`kedaluwarsa_pada`** (`TIMESTAMP`) : Batas waktu berlaku kode (15 menit sejak dikirim).
+* **`created_at`, `updated_at`** (`TIMESTAMP`) : Waktu pencatatan data.
+
+---
+
 ## ⚡ Cara Menjalankan Backend & Praktik Produksi
 
 ### 1. Lingkungan Lokal (Development)
