@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Http\Controllers\EmailController;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Route;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -171,5 +173,15 @@ class PasswordResetSecurityTest extends TestCase
         }
 
         $this->assertTrue(Hash::check('PasswordLama123', $victim->fresh()->password));
+    }
+
+    public function test_password_reset_api_endpoints_are_not_shadowed_by_web_routes(): void
+    {
+        foreach (['/api/forgot-password', '/api/forgot-password/request-code', '/api/users/usr_emp_01/reset-password'] as $uri) {
+            $middleware = Route::getRoutes()->match(Request::create($uri, 'POST'))->gatherMiddleware();
+
+            $this->assertContains('api', $middleware, "{$uri} harus ditangani rute API");
+            $this->assertNotContains('web', $middleware, "{$uri} tidak boleh tertimpa rute web (sesi + CSRF)");
+        }
     }
 }
