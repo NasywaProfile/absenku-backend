@@ -387,10 +387,11 @@ class SecurityAuditTest extends TestCase
             'jumlah_hari' => -50,
             'alasan' => 'Izin dua hari',
         ])->assertStatus(201);
-        $this->assertSame(2, $leaveRes->json('leave.jumlah_hari'));
+        // 20 Nov 2026 (Jumat) - 21 Nov 2026 (Sabtu): hanya 1 hari kerja yang dihitung
+        $this->assertSame(1, $leaveRes->json('leave.jumlah_hari'));
         $leaveId = $leaveRes->json('leave.id');
 
-        // Admin biasa tidak boleh meng-approve izinnya sendiri, tetapi boleh meng-approve izin karyawan (1x saja)
+        // Admin boleh meng-approve izinnya sendiri (kebijakan sejak commit f962ce8) dan izin karyawan (1x saja)
         $this->employee->update(['sisa_cuti' => 12]);
         Sanctum::actingAs($this->admin);
         $ownLeave = LeaveRequest::create([
@@ -404,12 +405,12 @@ class SecurityAuditTest extends TestCase
             'alasan' => 'Cuti admin',
             'status_pengajuan' => 'PENDING',
         ]);
-        $this->postJson("/api/leaves/{$ownLeave->id}/approve")->assertStatus(403);
+        $this->postJson("/api/leaves/{$ownLeave->id}/approve")->assertStatus(200);
         $this->postJson("/api/leaves/{$leaveId}/approve")->assertStatus(200);
-        $this->assertSame(10, $this->employee->fresh()->sisa_cuti);
+        $this->assertSame(11, $this->employee->fresh()->sisa_cuti);
         // Approve ulang wajib ditolak (409) agar sisa_cuti tidak terpotong dua kali
         $this->postJson("/api/leaves/{$leaveId}/approve")->assertStatus(409);
-        $this->assertSame(10, $this->employee->fresh()->sisa_cuti);
+        $this->assertSame(11, $this->employee->fresh()->sisa_cuti);
 
         // Karyawan tidak boleh menghapus izin yang sudah APPROVED
         Sanctum::actingAs($this->employee);
