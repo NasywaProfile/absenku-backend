@@ -7,7 +7,6 @@ use App\Models\User;
 use App\Support\InputSanitizer;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
 class LeaveController extends Controller
@@ -21,7 +20,7 @@ class LeaveController extends Controller
         if (! in_array($role, ['SUPER_ADMIN', 'ADMIN'], true)) {
             $query->where(function ($q) use ($user) {
                 $q->where('pengguna_id', $user->id)
-                  ->orWhere('status_pengajuan', 'APPROVED');
+                    ->orWhere('status_pengajuan', 'APPROVED');
             });
         }
 
@@ -31,6 +30,15 @@ class LeaveController extends Controller
         }
 
         $leaves = $query->orderBy('created_at', 'desc')->get();
+
+        // Lampiran (misal surat dokter) dan alasan izin rekan kerja bersifat pribadi: hanya pemilik & Admin yang melihat
+        if (! in_array($role, ['SUPER_ADMIN', 'ADMIN'], true)) {
+            $leaves->each(function (LeaveRequest $leave) use ($user): void {
+                if ($leave->pengguna_id !== $user->id) {
+                    $leave->makeHidden(LeaveRequest::PRIVATE_ATTRIBUTES);
+                }
+            });
+        }
 
         return response()->json($leaves);
     }
@@ -104,7 +112,7 @@ class LeaveController extends Controller
         $candidateId = trim((string) $request->input('id', ''));
         $leaveId = ($candidateId !== '' && preg_match('/^[a-zA-Z0-9_-]{4,50}$/', $candidateId) && ! LeaveRequest::where('id', $candidateId)->exists())
             ? $candidateId
-            : ('lve_' . time() . '_' . Str::random(6));
+            : ('lve_'.time().'_'.Str::random(6));
 
         $leave = LeaveRequest::create([
             'id' => $leaveId,
@@ -160,23 +168,23 @@ class LeaveController extends Controller
                 <table style='width: 100%; border-collapse: collapse; margin-bottom: 20px;'>
                     <tr style='border-bottom: 1px solid #e2e8f0;'>
                         <td style='padding: 8px 0; font-weight: bold; width: 35%;'>Nama Karyawan:</td>
-                        <td style='padding: 8px 0;'>" . e($user->nama) . "</td>
+                        <td style='padding: 8px 0;'>".e($user->nama)."</td>
                     </tr>
                     <tr style='border-bottom: 1px solid #e2e8f0;'>
                         <td style='padding: 8px 0; font-weight: bold;'>Divisi:</td>
-                        <td style='padding: 8px 0;'>" . e($user->divisi) . "</td>
+                        <td style='padding: 8px 0;'>".e($user->divisi)."</td>
                     </tr>
                     <tr style='border-bottom: 1px solid #e2e8f0;'>
                         <td style='padding: 8px 0; font-weight: bold;'>Jenis Pengajuan:</td>
-                        <td style='padding: 8px 0;'><span style='background-color: #e0f2fe; color: #0369a1; padding: 3px 8px; border-radius: 4px; font-weight: bold;'>" . e($labelKategori) . "</span></td>
+                        <td style='padding: 8px 0;'><span style='background-color: #e0f2fe; color: #0369a1; padding: 3px 8px; border-radius: 4px; font-weight: bold;'>".e($labelKategori)."</span></td>
                     </tr>
                     <tr style='border-bottom: 1px solid #e2e8f0;'>
                         <td style='padding: 8px 0; font-weight: bold;'>Periode:</td>
-                        <td style='padding: 8px 0;'>" . e($tglMulai) . " s.d. " . e($tglSelesai) . " (" . (int) $jmlHari . " hari)</td>
+                        <td style='padding: 8px 0;'>".e($tglMulai).' s.d. '.e($tglSelesai).' ('.(int) $jmlHari." hari)</td>
                     </tr>
                     <tr style='border-bottom: 1px solid #e2e8f0;'>
                         <td style='padding: 8px 0; font-weight: bold;'>Alasan:</td>
-                        <td style='padding: 8px 0;'>" . e($alasan) . "</td>
+                        <td style='padding: 8px 0;'>".e($alasan)."</td>
                     </tr>
                     <tr style='border-bottom: 1px solid #e2e8f0;'>
                         <td style='padding: 8px 0; font-weight: bold;'>Waktu Pengajuan:</td>
@@ -199,7 +207,7 @@ class LeaveController extends Controller
                 ]);
             }
         } catch (\Throwable $mailErr) {
-            \Illuminate\Support\Facades\Log::warning('Gagal mengirimkan notifikasi email pengajuan izin: ' . $mailErr->getMessage());
+            \Illuminate\Support\Facades\Log::warning('Gagal mengirimkan notifikasi email pengajuan izin: '.$mailErr->getMessage());
         }
 
         return response()->json([
@@ -250,26 +258,26 @@ class LeaveController extends Controller
                     'to' => $applicant->email,
                     'subject' => "[in-Time] Pengajuan Izin Disetujui ({$leave->kategori_izin})",
                     'html' => "<div style='font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:580px;margin:auto;padding:24px;background:#f8fafc;'>"
-                        . "<div style='background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;'>"
-                        . "<div style='background:#1E3A8A;padding:20px 28px;color:#ffffff;'>"
-                        . "<h2 style='margin:0;font-size:18px;'>Pengajuan Izin Telah Disetujui</h2>"
-                        . "</div>"
-                        . "<div style='padding:24px 28px;'>"
-                        . "<p style='font-size:14px;color:#1e293b;'>Halo <strong>" . e($applicant->nama) . "</strong>,</p>"
-                        . "<p style='font-size:14px;color:#334155;'>Kabar baik! Pengajuan izin/cuti Anda telah resmi disetujui oleh Administrator.</p>"
-                        . "<table style='width:100%;border-collapse:collapse;margin:20px 0;'>"
-                        . "<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:8px 0;font-weight:600;color:#475569;'>Kategori:</td><td style='padding:8px 0;color:#0f172a;'>" . e($leave->kategori_izin) . "</td></tr>"
-                        . "<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:8px 0;font-weight:600;color:#475569;'>Periode:</td><td style='padding:8px 0;color:#0f172a;'>" . e($leave->tanggal_mulai) . " s/d " . e($leave->tanggal_selesai) . " ({$leave->jumlah_hari} Hari)</td></tr>"
-                        . "<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:8px 0;font-weight:600;color:#475569;'>Disetujui Oleh:</td><td style='padding:8px 0;color:#0f172a;'>" . e($admin->nama) . "</td></tr>"
-                        . "<tr><td style='padding:8px 0;font-weight:600;color:#475569;'>Status:</td><td style='padding:8px 0;color:#16a34a;font-weight:bold;'>DISETUJUI (APPROVED)</td></tr>"
-                        . "</table>"
-                        . "</div>"
-                        . "</div>"
-                        . "</div>",
+                        ."<div style='background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;'>"
+                        ."<div style='background:#1E3A8A;padding:20px 28px;color:#ffffff;'>"
+                        ."<h2 style='margin:0;font-size:18px;'>Pengajuan Izin Telah Disetujui</h2>"
+                        .'</div>'
+                        ."<div style='padding:24px 28px;'>"
+                        ."<p style='font-size:14px;color:#1e293b;'>Halo <strong>".e($applicant->nama).'</strong>,</p>'
+                        ."<p style='font-size:14px;color:#334155;'>Kabar baik! Pengajuan izin/cuti Anda telah resmi disetujui oleh Administrator.</p>"
+                        ."<table style='width:100%;border-collapse:collapse;margin:20px 0;'>"
+                        ."<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:8px 0;font-weight:600;color:#475569;'>Kategori:</td><td style='padding:8px 0;color:#0f172a;'>".e($leave->kategori_izin).'</td></tr>'
+                        ."<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:8px 0;font-weight:600;color:#475569;'>Periode:</td><td style='padding:8px 0;color:#0f172a;'>".e($leave->tanggal_mulai).' s/d '.e($leave->tanggal_selesai)." ({$leave->jumlah_hari} Hari)</td></tr>"
+                        ."<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:8px 0;font-weight:600;color:#475569;'>Disetujui Oleh:</td><td style='padding:8px 0;color:#0f172a;'>".e($admin->nama).'</td></tr>'
+                        ."<tr><td style='padding:8px 0;font-weight:600;color:#475569;'>Status:</td><td style='padding:8px 0;color:#16a34a;font-weight:bold;'>DISETUJUI (APPROVED)</td></tr>"
+                        .'</table>'
+                        .'</div>'
+                        .'</div>'
+                        .'</div>',
                     'text' => "Halo {$applicant->nama},\n\nPengajuan {$leave->kategori_izin} Anda ({$leave->tanggal_mulai} s/d {$leave->tanggal_selesai}) telah DISETUJUI oleh {$admin->nama}.",
                 ]);
             } catch (\Throwable $e) {
-                \Log::warning("Gagal kirim email ACC izin: " . $e->getMessage());
+                \Log::warning('Gagal kirim email ACC izin: '.$e->getMessage());
             }
         }
 
@@ -308,24 +316,24 @@ class LeaveController extends Controller
                     'to' => $applicant->email,
                     'subject' => "[in-Time] Pengajuan Izin Ditolak ({$leave->kategori_izin})",
                     'html' => "<div style='font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:580px;margin:auto;padding:24px;background:#f8fafc;'>"
-                        . "<div style='background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;'>"
-                        . "<div style='background:#dc2626;padding:20px 28px;color:#ffffff;'>"
-                        . "<h2 style='margin:0;font-size:18px;'>Pemberitahuan Penolakan Izin</h2>"
-                        . "</div>"
-                        . "<div style='padding:24px 28px;'>"
-                        . "<p style='font-size:14px;color:#1e293b;'>Halo <strong>" . e($applicant->nama) . "</strong>,</p>"
-                        . "<p style='font-size:14px;color:#334155;'>Mohon maaf, pengajuan izin/cuti Anda belum dapat disetujui oleh Administrator.</p>"
-                        . "<table style='width:100%;border-collapse:collapse;margin:20px 0;'>"
-                        . "<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:8px 0;font-weight:600;color:#475569;'>Kategori:</td><td style='padding:8px 0;color:#0f172a;'>" . e($leave->kategori_izin) . "</td></tr>"
-                        . "<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:8px 0;font-weight:600;color:#475569;'>Alasan Penolakan:</td><td style='padding:8px 0;color:#dc2626;font-weight:bold;'>" . e($reason ?: 'Tidak memenuhi ketentuan operasional') . "</td></tr>"
-                        . "</table>"
-                        . "</div>"
-                        . "</div>"
-                        . "</div>",
-                    'text' => "Halo {$applicant->nama},\n\nPengajuan {$leave->kategori_izin} Anda ditolak. Alasan: " . ($reason ?: '-'),
+                        ."<div style='background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;'>"
+                        ."<div style='background:#dc2626;padding:20px 28px;color:#ffffff;'>"
+                        ."<h2 style='margin:0;font-size:18px;'>Pemberitahuan Penolakan Izin</h2>"
+                        .'</div>'
+                        ."<div style='padding:24px 28px;'>"
+                        ."<p style='font-size:14px;color:#1e293b;'>Halo <strong>".e($applicant->nama).'</strong>,</p>'
+                        ."<p style='font-size:14px;color:#334155;'>Mohon maaf, pengajuan izin/cuti Anda belum dapat disetujui oleh Administrator.</p>"
+                        ."<table style='width:100%;border-collapse:collapse;margin:20px 0;'>"
+                        ."<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:8px 0;font-weight:600;color:#475569;'>Kategori:</td><td style='padding:8px 0;color:#0f172a;'>".e($leave->kategori_izin).'</td></tr>'
+                        ."<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:8px 0;font-weight:600;color:#475569;'>Alasan Penolakan:</td><td style='padding:8px 0;color:#dc2626;font-weight:bold;'>".e($reason ?: 'Tidak memenuhi ketentuan operasional').'</td></tr>'
+                        .'</table>'
+                        .'</div>'
+                        .'</div>'
+                        .'</div>',
+                    'text' => "Halo {$applicant->nama},\n\nPengajuan {$leave->kategori_izin} Anda ditolak. Alasan: ".($reason ?: '-'),
                 ]);
             } catch (\Throwable $e) {
-                \Log::warning("Gagal kirim email penolakan izin: " . $e->getMessage());
+                \Log::warning('Gagal kirim email penolakan izin: '.$e->getMessage());
             }
         }
 

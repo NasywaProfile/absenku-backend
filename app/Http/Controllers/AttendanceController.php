@@ -39,6 +39,16 @@ class AttendanceController extends Controller
 
         $records = $query->orderBy('tanggal', 'desc')->orderBy('jam_masuk', 'desc')->get();
 
+        // Koordinat GPS & catatan rekan kerja tidak dibagikan ke sesama karyawan; matriks tim cukup melihat status
+        $isAdmin = in_array(strtoupper((string) $user->peran), ['SUPER_ADMIN', 'ADMIN'], true);
+        if (! $isAdmin) {
+            $records->each(function (AttendanceRecord $record) use ($user): void {
+                if ($record->pengguna_id !== $user->id) {
+                    $record->makeHidden(AttendanceRecord::PRIVATE_ATTRIBUTES);
+                }
+            });
+        }
+
         return response()->json($records);
     }
 
