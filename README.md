@@ -173,7 +173,7 @@ Menyimpan kode verifikasi sementara untuk reset kata sandi mandiri (`POST /api/f
 * **`created_at`, `updated_at`** (`TIMESTAMP`) : Waktu pencatatan data.
 
 ### 11. Tabel: `riwayat_poin`
-Buku besar poin leaderboard untuk tugas yang di-ACC dan koreksi manual Admin. Poin presensi (+10 tepat waktu, +5 terlambat) dihitung langsung dari tabel `presensi`; tugas di-ACC memberi +20 (+10 bonus bila tepat tenggat dan tanpa revisi).
+Buku besar poin leaderboard untuk tugas yang di-ACC dan koreksi manual Admin. Poin presensi (+10 tepat waktu, +30 sebulan penuh tepat waktu; izin/cuti/sakit disetujui tidak memutus) dihitung langsung dari tabel `presensi`; tugas di-ACC memberi poin sesuai prioritas (LOW +10, MEDIUM +15, HIGH +25, URGENT +35), +5/-5 bila diserahkan sebelum/sesudah tenggat, dan +10 bila tanpa revisi.
 * **`id`** (`BIGINT`, Primary Key) : ID entri poin.
 * **`pengguna_id`** (`VARCHAR(50)`) : Karyawan penerima poin.
 * **`sumber`** (`VARCHAR(30)`) : Asal poin (`TUGAS` atau `KOREKSI`).

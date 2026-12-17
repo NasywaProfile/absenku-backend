@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\AttendanceRecord;
 use App\Models\KanbanTask;
+use App\Models\LeaveRequest;
 use App\Models\MonthlyWinner;
 use App\Models\PointEntry;
 use App\Models\User;
@@ -13,9 +14,12 @@ use Illuminate\Support\Collection;
 /**
  * Menghitung poin leaderboard karyawan per bulan kalender (WIB).
  *
- * Aturan poin sengaja dibuat sederhana dan semua angkanya ada di konstanta berikut:
- * - Hadir tepat waktu +10, terlambat +5 (hari kerja Senin-Jumat, di luar jangkauan 0).
- * - Tugas yang di-ACC Admin +20, bonus +10 bila diserahkan sebelum/pada tenggat dan tanpa revisi.
+ * Semua angka poin ada di konstanta berikut:
+ * - Hadir tepat waktu +10 (hari kerja Senin-Jumat); terlambat atau di luar jangkauan 0.
+ * - Sebulan penuh tepat waktu +30 (izin/cuti/sakit yang disetujui tidak memutus).
+ * - Tugas di-ACC Admin sesuai prioritas (LOW 10, MEDIUM 15, HIGH 25, URGENT 35).
+ * - Tugas diserahkan sebelum/pada tenggat +5, sesudah tenggat -5.
+ * - Tugas di-ACC tanpa revisi +10.
  * - Koreksi manual Admin (dengan alasan).
  *
  * Poin presensi dihitung langsung dari tabel presensi; poin tugas dan koreksi dicatat di riwayat_poin.
@@ -26,11 +30,24 @@ class LeaderboardService
 
     public const POINTS_ON_TIME = 10;
 
-    public const POINTS_LATE = 5;
+    public const POINTS_PERFECT_MONTH = 30;
 
-    public const POINTS_TASK_APPROVED = 20;
+    /** @var array<string, int> */
+    public const TASK_PRIORITY_POINTS = [
+        'LOW' => 10,
+        'MEDIUM' => 15,
+        'HIGH' => 25,
+        'URGENT' => 35,
+    ];
 
-    public const POINTS_TASK_CLEAN_BONUS = 10;
+    public const POINTS_TASK_BEFORE_DEADLINE = 5;
+
+    public const POINTS_TASK_AFTER_DEADLINE = -5;
+
+    public const POINTS_TASK_WITHOUT_REVISION = 10;
+
+    /** Kategori izin yang tidak memberi poin tetapi juga tidak memutus sebulan penuh. */
+    private const NEUTRAL_LEAVE_CATEGORIES = ['LEAVE', 'CUTI', 'SICK'];
 
     public const CATEGORY_ATTENDANCE = 'PRESENSI';
 
@@ -221,16 +238,31 @@ class LeaderboardService
      */
     public function taskPoints(KanbanTask $task): array
     {
-        $points = self::POINTS_TASK_APPROVED;
-        $title = InputSanitizer::truncateStr((string) $task->judul_tugas, 200) ?? '';
-        $description = 'Tugas "'.$title.'" di-ACC +'.self::POINTS_TASK_APPROVED;
-
-        if ($this->isTaskClean($task)) {
-            $points += self::POINTS_TASK_CLEAN_BONUS;
-            $description .= ', bonus tepat tenggat tanpa revisi +'.self::POINTS_TASK_CLEAN_BONUS;
+        $priority = strtoupper((string) $task->prioritas);
+        if (! isset(self::TASK_PRIORITY_POINTS[$priority])) {
+            $priority = 'MEDIUM';
         }
 
-        return [$points, $description];
+        $points = self::TASK_PRIORITY_POINTS[$priority];
+        $title = InputSanitizer::truncateStr((string) $task->judul_tugas, 200) ?? '';
+        $parts = ['prioritas '.$priority.' +'.$points];
+
+        if ($task->tenggat_waktu) {
+            $submittedAt = $task->waktu_diserahkan
+                ? CarbonImmutable::parse($task->waktu_diserahkan)->setTimezone(self::TIMEZONE)
+                : $this->now();
+            $isOnDeadline = $submittedAt->toDateString() <= substr((string) $task->tenggat_waktu, 0, 10);
+            $deadlinePoints = $isOnDeadline ? self::POINTS_TASK_BEFORE_DEADLINE : self::POINTS_TASK_AFTER_DEADLINE;
+            $points += $deadlinePoints;
+            $parts[] = ($isOnDeadline ? 'sebelum tenggat +' : 'lewat tenggat ').$deadlinePoints;
+        }
+
+        if ((int) ($task->jumlah_revisi ?? 0) === 0) {
+            $points += self::POINTS_TASK_WITHOUT_REVISION;
+            $parts[] = 'tanpa revisi +'.self::POINTS_TASK_WITHOUT_REVISION;
+        }
+
+        return [$points, 'Tugas "'.$title.'" di-ACC ('.implode(', ', $parts).')'];
     }
 
     /**
@@ -240,11 +272,16 @@ class LeaderboardService
      */
     public function pointRules(): array
     {
+        $priorityText = collect(self::TASK_PRIORITY_POINTS)
+            ->map(fn (int $points): string => '+'.$points)
+            ->implode(' / ');
+
         return [
-            ['aktivitas' => 'Hadir tepat waktu', 'poin' => '+'.self::POINTS_ON_TIME],
-            ['aktivitas' => 'Hadir terlambat', 'poin' => '+'.self::POINTS_LATE],
-            ['aktivitas' => 'Tugas di-ACC Admin', 'poin' => '+'.self::POINTS_TASK_APPROVED],
-            ['aktivitas' => 'Bonus tugas: tepat tenggat & tanpa revisi', 'poin' => '+'.self::POINTS_TASK_CLEAN_BONUS],
+            ['aktivitas' => 'Hadir tepat waktu (WFO, WFH/Dinas disetujui)', 'poin' => '+'.self::POINTS_ON_TIME],
+            ['aktivitas' => 'Sebulan penuh tepat waktu (izin/cuti/sakit resmi tidak memutus)', 'poin' => '+'.self::POINTS_PERFECT_MONTH],
+            ['aktivitas' => 'Tugas di-ACC Admin (Low / Medium / High / Urgent)', 'poin' => $priorityText],
+            ['aktivitas' => 'Tugas diserahkan sebelum / sesudah tenggat', 'poin' => '+'.self::POINTS_TASK_BEFORE_DEADLINE.' / '.self::POINTS_TASK_AFTER_DEADLINE],
+            ['aktivitas' => 'Tugas di-ACC tanpa revisi', 'poin' => '+'.self::POINTS_TASK_WITHOUT_REVISION],
         ];
     }
 
@@ -314,25 +351,26 @@ class LeaderboardService
 
         $range = [$periodStart->toDateString(), $lastDate->toDateString()];
 
-        AttendanceRecord::query()
+        $isPeriodComplete = $cutoffDate === null && $this->today()->greaterThan($periodEnd);
+        $workdays = $this->workdaysBetween($periodStart, $lastDate);
+        $attendanceByUser = AttendanceRecord::query()
             ->whereIn('pengguna_id', $userIds)
             ->whereBetween('tanggal', $range)
             ->get()
-            ->each(function (AttendanceRecord $record) use (&$eventsByUser): void {
-                $date = substr((string) $record->tanggal, 0, 10);
-                if (CarbonImmutable::parse($date)->isWeekend() || strtoupper((string) $record->status_lokasi) === 'OUT_OF_RANGE') {
-                    return;
-                }
+            ->groupBy('pengguna_id')
+            ->map(fn (Collection $records) => $records->keyBy(fn (AttendanceRecord $record): string => substr((string) $record->tanggal, 0, 10)));
+        $leaveDays = $this->neutralLeaveDays($userIds, $range[0], $range[1]);
 
-                $isOnTime = strtoupper((string) $record->status_kehadiran) !== 'LATE';
-                $eventsByUser[(string) $record->pengguna_id][] = $this->event(
-                    $date,
-                    self::CATEGORY_ATTENDANCE,
-                    $isOnTime ? self::POINTS_ON_TIME : self::POINTS_LATE,
-                    $isOnTime ? 'Hadir tepat waktu' : 'Hadir terlambat '.(int) $record->menit_keterlambatan.' menit',
-                    $isOnTime,
-                );
-            });
+        foreach ($users as $user) {
+            $userId = (string) $user->id;
+            $eventsByUser[$userId] = $this->attendanceEvents(
+                $user,
+                $workdays,
+                $attendanceByUser[$userId] ?? collect(),
+                $leaveDays[$userId] ?? [],
+                $isPeriodComplete ? $periodEnd : null,
+            );
+        }
 
         PointEntry::query()
             ->whereIn('pengguna_id', $userIds)
@@ -351,23 +389,95 @@ class LeaderboardService
     }
 
     /**
-     * Tugas "bersih": diserahkan paling lambat pada tenggat (bila ada) dan tidak pernah direvisi.
+     * Poin presensi harian dan bonus sebulan penuh.
+     *
+     * @param  list<string>  $workdays
+     * @param  Collection<string, AttendanceRecord>  $attendanceByDate
+     * @param  array<string, true>  $leaveDays
+     * @return list<array{tanggal: string, kategori: string, poin: int, keterangan: string, tepat_waktu: bool}>
      */
-    private function isTaskClean(KanbanTask $task): bool
+    private function attendanceEvents(User $user, array $workdays, Collection $attendanceByDate, array $leaveDays, ?CarbonImmutable $completedPeriodEnd): array
     {
-        if ((int) ($task->jumlah_revisi ?? 0) > 0) {
-            return false;
+        $events = [];
+        $joinDate = $user->tanggal_bergabung ? substr((string) $user->tanggal_bergabung, 0, 10) : null;
+        $isPerfectMonth = true;
+        $todayString = $this->today()->toDateString();
+
+        foreach ($workdays as $workday) {
+            $record = $attendanceByDate[$workday] ?? null;
+
+            if ($record === null || strtoupper((string) $record->status_lokasi) === 'OUT_OF_RANGE') {
+                $isSkipped = isset($leaveDays[$workday]) || ($record === null && $workday === $todayString);
+                if (! $isSkipped && ($joinDate === null || $workday >= $joinDate)) {
+                    $isPerfectMonth = false;
+                }
+
+                continue;
+            }
+
+            if (strtoupper((string) $record->status_kehadiran) === 'LATE') {
+                $isPerfectMonth = false;
+
+                continue;
+            }
+
+            $events[] = $this->event($workday, self::CATEGORY_ATTENDANCE, self::POINTS_ON_TIME, 'Hadir tepat waktu', true);
         }
 
-        if (! $task->tenggat_waktu) {
-            return true;
+        $joinedBeforePeriodEnd = $completedPeriodEnd !== null
+            && ($joinDate === null || $joinDate <= $completedPeriodEnd->toDateString());
+
+        if ($joinedBeforePeriodEnd && $isPerfectMonth && $events !== []) {
+            $events[] = $this->event($completedPeriodEnd->toDateString(), self::CATEGORY_ATTENDANCE, self::POINTS_PERFECT_MONTH, 'Bonus sebulan penuh tepat waktu');
         }
 
-        $submittedAt = $task->waktu_diserahkan
-            ? CarbonImmutable::parse($task->waktu_diserahkan)->setTimezone(self::TIMEZONE)
-            : $this->now();
+        return $events;
+    }
 
-        return $submittedAt->toDateString() <= substr((string) $task->tenggat_waktu, 0, 10);
+    /**
+     * Tanggal izin/cuti/sakit yang disetujui per karyawan.
+     *
+     * @param  list<string>  $userIds
+     * @return array<string, array<string, true>>
+     */
+    private function neutralLeaveDays(array $userIds, string $startString, string $endString): array
+    {
+        $days = [];
+        $leaves = LeaveRequest::query()
+            ->whereIn('pengguna_id', $userIds)
+            ->where('status_pengajuan', 'APPROVED')
+            ->whereIn('kategori_izin', self::NEUTRAL_LEAVE_CATEGORIES)
+            ->where('tanggal_mulai', '<=', $endString)
+            ->where('tanggal_selesai', '>=', $startString)
+            ->get();
+
+        foreach ($leaves as $leave) {
+            $cursor = CarbonImmutable::parse(substr((string) $leave->tanggal_mulai, 0, 10), self::TIMEZONE);
+            $leaveEnd = CarbonImmutable::parse(substr((string) $leave->tanggal_selesai, 0, 10), self::TIMEZONE);
+            while ($cursor->lessThanOrEqualTo($leaveEnd)) {
+                $days[(string) $leave->pengguna_id][$cursor->toDateString()] = true;
+                $cursor = $cursor->addDay();
+            }
+        }
+
+        return $days;
+    }
+
+    /**
+     * Hari kerja (Senin-Jumat) dalam rentang tanggal.
+     *
+     * @return list<string>
+     */
+    private function workdaysBetween(CarbonImmutable $start, CarbonImmutable $end): array
+    {
+        $workdays = [];
+        for ($cursor = $start; $cursor->lessThanOrEqualTo($end); $cursor = $cursor->addDay()) {
+            if (! $cursor->isWeekend()) {
+                $workdays[] = $cursor->toDateString();
+            }
+        }
+
+        return $workdays;
     }
 
     /**

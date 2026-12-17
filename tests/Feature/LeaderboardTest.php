@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AttendanceRecord;
+use App\Models\LeaveRequest;
 use App\Models\MonthlyWinner;
 use App\Models\PointEntry;
 use App\Models\User;
@@ -39,7 +40,7 @@ class LeaderboardTest extends TestCase
         $this->pendingEmployee = $this->makeUser('usr_pending', 'Pending', 'EMPLOYEE', 'PENDING');
     }
 
-    public function test_attendance_points_for_on_time_late_and_out_of_range_days(): void
+    public function test_attendance_points_only_for_on_time_days_with_perfect_month_bonus(): void
     {
         foreach ($this->workdaysOfNovember() as $workday) {
             $this->attendance($this->andi, $workday);
@@ -63,27 +64,51 @@ class LeaderboardTest extends TestCase
         $ranking = collect($response->json('peringkat'))->keyBy('user_id');
         $this->assertSame(['usr_andi', 'usr_budi', 'usr_citra'], $ranking->keys()->all());
 
-        $this->assertSame(210, $ranking['usr_andi']['total_poin']);
-        $this->assertSame(['PRESENSI' => 210, 'TUGAS' => 0, 'KOREKSI' => 0], $ranking['usr_andi']['rincian']);
+        $this->assertSame(240, $ranking['usr_andi']['total_poin']);
+        $this->assertSame(['PRESENSI' => 240, 'TUGAS' => 0, 'KOREKSI' => 0], $ranking['usr_andi']['rincian']);
         $this->assertSame(21, $ranking['usr_andi']['hari_tepat_waktu']);
 
-        $this->assertSame(195, $ranking['usr_budi']['total_poin']);
+        $this->assertSame(190, $ranking['usr_budi']['total_poin']);
         $this->assertSame(19, $ranking['usr_budi']['hari_tepat_waktu']);
 
-        $this->assertSame(15, $ranking['usr_citra']['total_poin']);
+        $this->assertSame(10, $ranking['usr_citra']['total_poin']);
+    }
+
+    public function test_approved_leave_does_not_break_perfect_month_but_late_does(): void
+    {
+        foreach ($this->workdaysOfNovember() as $workday) {
+            if ($workday !== '2026-11-10') {
+                $this->attendance($this->andi, $workday);
+                $this->attendance($this->budi, $workday, $workday === '2026-11-03' ? 'LATE' : 'ON_TIME', 5);
+            }
+        }
+        $this->approvedLeave($this->andi, 'SICK', '2026-11-10', '2026-11-10');
+        $this->approvedLeave($this->budi, 'SICK', '2026-11-10', '2026-11-10');
+
+        Sanctum::actingAs($this->andi);
+        $ranking = collect($this->getJson('/api/leaderboard?periode=2026-11')->assertOk()->json('peringkat'))->keyBy('user_id');
+
+        $this->assertSame(230, $ranking['usr_andi']['total_poin']);
+        $this->assertSame(190, $ranking['usr_budi']['total_poin']);
     }
 
     public function test_tiebreak_prefers_more_on_time_days(): void
     {
-        $this->attendance($this->andi, '2026-12-01', 'LATE', 5);
-        $this->attendance($this->andi, '2026-12-02', 'LATE', 5);
-        $this->attendance($this->budi, '2026-12-01');
+        $this->attendance($this->andi, '2026-12-01');
+        $this->attendance($this->budi, '2026-12-01', 'LATE', 5);
+        PointEntry::create([
+            'pengguna_id' => $this->budi->id,
+            'sumber' => PointEntry::SOURCE_ADJUSTMENT,
+            'poin' => 10,
+            'keterangan' => 'Koreksi',
+            'tanggal' => '2026-12-02',
+        ]);
 
         Sanctum::actingAs($this->andi);
         $ranking = $this->getJson('/api/leaderboard?periode=2026-12')->assertOk()->json('peringkat');
 
         $this->assertSame([10, 10], [$ranking[0]['total_poin'], $ranking[1]['total_poin']]);
-        $this->assertSame('usr_budi', $ranking[0]['user_id']);
+        $this->assertSame('usr_andi', $ranking[0]['user_id']);
     }
 
     public function test_rank_movement_compares_with_one_week_earlier(): void
@@ -122,7 +147,7 @@ class LeaderboardTest extends TestCase
 
         $this->setTaskStatus($this->admin, 'REVIEWED');
         $this->assertSame(
-            ['usr_andi' => 20, 'usr_budi' => 20],
+            ['usr_andi' => 30, 'usr_budi' => 30],
             PointEntry::orderBy('pengguna_id')->pluck('poin', 'pengguna_id')->all()
         );
 
@@ -130,14 +155,14 @@ class LeaderboardTest extends TestCase
         $this->assertSame(0, PointEntry::count());
 
         $this->setTaskStatus($this->admin, 'REVIEWED');
-        $this->assertSame(2, PointEntry::where('poin', 20)->count());
+        $this->assertSame(2, PointEntry::where('poin', 30)->count());
 
         Sanctum::actingAs($this->admin);
         $this->deleteJson('/api/kanban-tasks/tsk_landing')->assertOk();
         $this->assertSame(0, PointEntry::count());
     }
 
-    public function test_task_bonus_only_when_on_time_and_without_revision(): void
+    public function test_task_points_follow_priority_deadline_and_revision(): void
     {
         Sanctum::actingAs($this->admin);
         foreach (['tsk_clean' => '2026-12-20', 'tsk_late' => '2026-12-10'] as $id => $deadline) {
@@ -151,8 +176,8 @@ class LeaderboardTest extends TestCase
             ])->assertCreated();
         }
 
-        $this->assertSame(30, PointEntry::where('referensi', 'tsk_clean')->value('poin'));
-        $this->assertSame(20, PointEntry::where('referensi', 'tsk_late')->value('poin'));
+        $this->assertSame(25, PointEntry::where('referensi', 'tsk_clean')->value('poin'));
+        $this->assertSame(15, PointEntry::where('referensi', 'tsk_late')->value('poin'));
     }
 
     public function test_employee_only_sees_own_point_history(): void
@@ -240,6 +265,20 @@ class LeaderboardTest extends TestCase
             'status_lokasi' => $location,
             'status_kehadiran' => $status,
             'menit_keterlambatan' => $lateMinutes,
+        ]);
+    }
+
+    private function approvedLeave(User $user, string $category, string $startDate, string $endDate): void
+    {
+        LeaveRequest::create([
+            'id' => 'lv_'.$user->id.'_'.$startDate,
+            'pengguna_id' => $user->id,
+            'nama_karyawan' => $user->nama,
+            'kategori_izin' => $category,
+            'tanggal_mulai' => $startDate,
+            'tanggal_selesai' => $endDate,
+            'alasan' => 'Demam',
+            'status_pengajuan' => 'APPROVED',
         ]);
     }
 
