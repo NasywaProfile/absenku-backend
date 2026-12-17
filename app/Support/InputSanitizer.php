@@ -86,6 +86,7 @@ class InputSanitizer
             if (preg_match('/^data:[^,]*(?:html|svg|xml|script|ecmascript)/i', $clean)) {
                 return false;
             }
+
             return preg_match(self::SAFE_DATA_URL_RE, $clean) === 1;
         }
 
@@ -177,5 +178,37 @@ class InputSanitizer
         $sanitized = preg_replace('/(?:javascript|vbscript)\s*:/i', '', $sanitized) ?? $sanitized;
 
         return $sanitized;
+    }
+
+    /**
+     * Membatasi tautan email hanya ke origin aplikasi sendiri dan membuang gambar eksternal,
+     * agar endpoint notifikasi tidak bisa dipakai untuk phishing ke sesama pengguna.
+     *
+     * @param  list<string>  $allowedOrigins
+     */
+    public static function restrictEmailLinks(string $html, array $allowedOrigins): string
+    {
+        $normalizedOrigins = array_values(array_filter(array_map(
+            fn (string $origin): string => strtolower(rtrim(trim($origin), '/')),
+            $allowedOrigins
+        ), fn (string $origin): bool => $origin !== '' && $origin !== '*'));
+
+        $withoutImages = preg_replace('/<img\b[^>]*>/i', '', $html) ?? '';
+
+        return preg_replace_callback(
+            '/\bhref\s*=\s*("([^"]*)"|\'([^\']*)\'|([^\s>]+))/i',
+            function (array $match) use ($normalizedOrigins): string {
+                $url = html_entity_decode(trim($match[2] !== '' ? $match[2] : ($match[3] ?? '').($match[4] ?? '')));
+                $parts = parse_url($url);
+                $origin = isset($parts['scheme'], $parts['host'])
+                    ? strtolower($parts['scheme'].'://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : ''))
+                    : null;
+
+                return $origin !== null && in_array($origin, $normalizedOrigins, true)
+                    ? 'href="'.htmlspecialchars($url, ENT_QUOTES).'"'
+                    : 'href="#"';
+            },
+            $withoutImages
+        ) ?? '';
     }
 }
