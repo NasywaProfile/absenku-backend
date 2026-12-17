@@ -121,6 +121,8 @@ Mengelola kartu alur kerja pada papan Kanban kolaboratif tim.
 * **`dibuat_oleh`** (`VARCHAR(100)`, nullable) : Pembuat tugas (Admin / Lead).
 * **`tenggat_waktu`** (`DATE`, nullable) : Batas akhir pengerjaan.
 * **`lampiran`** (`JSON`, nullable) : Lampiran dokumen kerja.
+* **`jumlah_revisi`** (`INT UNSIGNED`, default 0) : Berapa kali Admin meminta revisi; dipakai untuk poin leaderboard.
+* **`waktu_diserahkan`** (`TIMESTAMP`, nullable) : Waktu tugas pertama kali diserahkan (`DONE`); dibandingkan dengan tenggat untuk poin leaderboard.
 
 ---
 
@@ -168,6 +170,27 @@ Menyimpan kode verifikasi sementara untuk reset kata sandi mandiri (`POST /api/f
 * **`kode_hash`** (`VARCHAR(255)`) : Hash bcrypt dari kode 6 digit yang dikirim ke email (kode asli tidak pernah disimpan).
 * **`percobaan`** (`TINYINT`) : Jumlah percobaan kode yang salah; kode hangus setelah 5 kali salah.
 * **`kedaluwarsa_pada`** (`TIMESTAMP`) : Batas waktu berlaku kode (15 menit sejak dikirim).
+* **`created_at`, `updated_at`** (`TIMESTAMP`) : Waktu pencatatan data.
+
+### 11. Tabel: `riwayat_poin`
+Buku besar poin leaderboard untuk tugas yang di-ACC dan koreksi manual Admin. Poin presensi dan logbook dihitung langsung dari tabel `presensi` dan `logbook_harian`.
+* **`id`** (`BIGINT`, Primary Key) : ID entri poin.
+* **`pengguna_id`** (`VARCHAR(50)`) : Karyawan penerima poin.
+* **`sumber`** (`VARCHAR(30)`) : Asal poin (`TUGAS` atau `KOREKSI`).
+* **`referensi`** (`VARCHAR(100)`, nullable) : ID tugas atau ID koreksi; unik bersama `pengguna_id` dan `sumber`.
+* **`poin`** (`INT`) : Jumlah poin (boleh negatif untuk koreksi).
+* **`keterangan`** (`VARCHAR(500)`) : Penjelasan perhitungan atau alasan koreksi.
+* **`tanggal`** (`DATE`) : Tanggal poin dihitung ke periode bulanan.
+* **`dibuat_oleh`** (`VARCHAR(50)`, nullable) : Admin pembuat koreksi.
+* **`created_at`, `updated_at`** (`TIMESTAMP`) : Waktu pencatatan data.
+
+### 12. Tabel: `pemenang_bulanan`
+Arsip 3 besar leaderboard yang dikunci otomatis tiap tanggal 1 pukul 00:05 WIB (`php artisan leaderboard:finalize`).
+* **`id`** (`BIGINT`, Primary Key) : ID baris.
+* **`periode`** (`CHAR(7)`) : Bulan `YYYY-MM`; unik bersama `peringkat`.
+* **`peringkat`** (`TINYINT`) : Posisi 1–3.
+* **`pengguna_id`**, **`nama_karyawan`**, **`foto_karyawan`**, **`divisi`** : Salinan data karyawan saat dikunci.
+* **`total_poin`** (`INT`) : Total poin pada periode tersebut.
 * **`created_at`, `updated_at`** (`TIMESTAMP`) : Waktu pencatatan data.
 
 ---

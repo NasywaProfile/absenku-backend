@@ -5,11 +5,15 @@ namespace App\Http\Controllers;
 use App\Models\DailyTaskLog;
 use App\Models\KanbanTask;
 use App\Support\InputSanitizer;
+use App\Support\LeaderboardService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 class TaskController extends Controller
 {
+    public function __construct(private LeaderboardService $leaderboardService) {}
+
     // ================= Logbook Harian =================
     public function getDailyLogs(Request $request)
     {
@@ -28,6 +32,7 @@ class TaskController extends Controller
         }
 
         $logs = $query->orderBy('tanggal', 'desc')->get();
+
         return response()->json($logs);
     }
 
@@ -97,6 +102,7 @@ class TaskController extends Controller
     public function getKanbanTasks(Request $request)
     {
         $tasks = KanbanTask::orderBy('created_at', 'desc')->get();
+
         return response()->json($tasks);
     }
 
@@ -147,7 +153,7 @@ class TaskController extends Controller
         if (! is_array($lampiran)) {
             $lampiran = [];
         }
-        if (\App\Support\InputSanitizer::findUnsafeMediaUrl($lampiran) !== null || ! $validAvatar) {
+        if (InputSanitizer::findUnsafeMediaUrl($lampiran) !== null || ! $validAvatar) {
             return response()->json([
                 'message' => 'Lampiran tugas mengandung skema URL atau tipe berkas yang tidak diizinkan.',
             ], 422);
@@ -155,7 +161,7 @@ class TaskController extends Controller
 
         $taskId = trim((string) ($request->input('id') ?? ''));
         if ($taskId === '') {
-            $taskId = 'tsk_' . time() . '_' . Str::random(4);
+            $taskId = 'tsk_'.time().'_'.Str::random(4);
         } elseif (strlen($taskId) > 50 || preg_match('/^[a-zA-Z0-9._:-]+$/', $taskId) !== 1) {
             return response()->json(['message' => 'Format ID tugas tidak valid.'], 422);
         }
@@ -188,8 +194,11 @@ class TaskController extends Controller
                 'catatan_revisi' => $catatanRevisi !== null ? (string) $catatanRevisi : ($existingTask?->catatan_revisi),
                 'catatan_penyerahan' => $catatanPenyerahan !== null ? (string) $catatanPenyerahan : ($existingTask?->catatan_penyerahan),
                 'aktivitas' => ! empty($aktivitas) ? $aktivitas : ($existingTask?->aktivitas ?? []),
+                ...$this->statusTransitionAttributes($status, $existingTask),
             ]
         );
+
+        $this->leaderboardService->syncTaskPoints($task);
 
         return response()->json([
             'message' => 'Tugas proyek berhasil dibuat.',
@@ -237,7 +246,7 @@ class TaskController extends Controller
             if (! is_array($lampiranUpdate)) {
                 $lampiranUpdate = [];
             }
-            if (\App\Support\InputSanitizer::findUnsafeMediaUrl($lampiranUpdate) !== null) {
+            if (InputSanitizer::findUnsafeMediaUrl($lampiranUpdate) !== null) {
                 return response()->json([
                     'message' => 'Lampiran tugas mengandung skema URL atau tipe berkas yang tidak diizinkan.',
                 ], 422);
@@ -313,12 +322,40 @@ class TaskController extends Controller
             }
         }
 
+        if (isset($data['status_tugas'])) {
+            $data = [...$data, ...$this->statusTransitionAttributes($data['status_tugas'], $task)];
+        }
+
         $task->update($data);
+        $this->leaderboardService->syncTaskPoints($task);
 
         return response()->json([
             'message' => 'Tugas proyek berhasil diperbarui.',
             'task' => $task->fresh(),
         ]);
+    }
+
+    /**
+     * Atribut tambahan saat status tugas berubah: hitung revisi dan catat waktu penyerahan pertama.
+     *
+     * @return array{jumlah_revisi?: int, waktu_diserahkan?: Carbon}
+     */
+    private function statusTransitionAttributes(string $newStatus, ?KanbanTask $existingTask): array
+    {
+        $previousStatus = $existingTask ? strtoupper((string) $existingTask->status_tugas) : null;
+        if ($newStatus === $previousStatus) {
+            return [];
+        }
+
+        if ($newStatus === 'REVISION') {
+            return ['jumlah_revisi' => (int) ($existingTask?->jumlah_revisi ?? 0) + 1];
+        }
+
+        if (in_array($newStatus, ['DONE', 'REVIEWED'], true) && ! $existingTask?->waktu_diserahkan) {
+            return ['waktu_diserahkan' => now()];
+        }
+
+        return [];
     }
 
     public function deleteKanbanTask(Request $request, $id)
@@ -334,6 +371,7 @@ class TaskController extends Controller
         $task = KanbanTask::find($id);
         if ($task) {
             $task->delete();
+            $this->leaderboardService->removeTaskPoints((string) $task->id);
         }
 
         return response()->json([

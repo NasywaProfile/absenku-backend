@@ -4,6 +4,7 @@ use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\EmailController;
+use App\Http\Controllers\LeaderboardController;
 use App\Http\Controllers\LeaveController;
 use App\Http\Controllers\OfficeConfigController;
 use App\Http\Controllers\TaskController;
@@ -77,7 +78,14 @@ Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function (
 
         Route::post('/kanban-tasks', [TaskController::class, 'storeKanbanTask']);
         Route::delete('/kanban-tasks/{id}', [TaskController::class, 'deleteKanbanTask']);
+
+        Route::post('/leaderboard/adjustments', [LeaderboardController::class, 'storeAdjustment']);
     });
+
+    // Leaderboard poin karyawan bulanan
+    Route::get('/leaderboard', [LeaderboardController::class, 'index']);
+    Route::get('/leaderboard/winners', [LeaderboardController::class, 'winners']);
+    Route::get('/leaderboard/points', [LeaderboardController::class, 'points']);
 
     // Presensi (perhitungan Haversine, jam masuk WIB & keterlambatan otoritatif di server)
     Route::get('/attendance', [AttendanceController::class, 'index']);
