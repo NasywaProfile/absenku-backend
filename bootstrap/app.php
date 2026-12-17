@@ -15,9 +15,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        // Percayai reverse proxy (Nginx/Cloudflare) agar deteksi HTTPS & client IP (rate limit) akurat
-        $middleware->trustProxies(at: '*');
-
+        // Proxy tepercaya diatur lewat config/trustedproxy.php (env TRUSTED_PROXIES), bukan '*',
+        // agar header X-Forwarded-For tidak bisa dipalsukan untuk melewati rate limit
         $middleware->append(SecurityHeadersMiddleware::class);
 
         $middleware->alias([

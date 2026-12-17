@@ -217,6 +217,7 @@ API siap digunakan pada: `http://127.0.0.1:8000/api`
 ### 2. Aturan Wajib Server Produksi
 * **JANGAN PERNAH** menjalankan `php artisan migrate:fresh` pada server produksi (diblokir otomatis saat `APP_ENV=production`). Gunakan `php artisan migrate --force` hanya setelah membuat backup.
 * **Setel `.env` produksi:** `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://domain-anda`, `APP_FORCE_HTTPS=true`, `SESSION_SECURE_COOKIE=true`, dan `CORS_ALLOWED_ORIGINS=https://domain-anda`.
+* **Proxy tepercaya:** isi `TRUSTED_PROXIES` dengan IP/CIDR reverse proxy atau load balancer (default hanya `127.0.0.1,::1`). Jangan pakai `*`, karena siapa pun bisa memalsukan IP lewat header `X-Forwarded-For` untuk melewati rate limit. `CORS_ALLOWED_ORIGINS` juga menentukan domain yang boleh muncul sebagai link di email notifikasi karyawan.
 * **Aktifkan Backup Database Otomatis:**
   Jalankan manual: `php artisan db:backup` (tersimpan terkompresi di `storage/app/backups/` dengan retensi 14 hari), dan pasang Laravel scheduler cron di server:
   ```cron
