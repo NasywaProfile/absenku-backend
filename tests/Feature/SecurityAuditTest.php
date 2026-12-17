@@ -554,6 +554,7 @@ class SecurityAuditTest extends TestCase
         $updateRes = $this->withToken($oldBearer)->postJson('/api/profile', [
             'nama' => 'Budi Santoso',
             'password' => 'NewSecretEmp#2026',
+            'current_password' => 'SecretEmp123!',
         ])->assertStatus(200);
         $newBearer = $updateRes->json('token');
         $this->assertNotEmpty($newBearer);

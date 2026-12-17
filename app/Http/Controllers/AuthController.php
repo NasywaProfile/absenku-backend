@@ -239,10 +239,11 @@ class AuthController extends Controller
                 return response()->json(['message' => 'Pengguna target tidak ditemukan.'], 404);
             }
 
-            // Admin biasa tidak boleh memodifikasi akun Super Admin
-            if ($authRole !== 'SUPER_ADMIN' && ($candidate->id === 'usr_super_admin' || strtoupper((string) $candidate->peran) === 'SUPER_ADMIN')) {
+            // Admin biasa tidak boleh memodifikasi akun Super Admin maupun Admin lain
+            $candidateRole = strtoupper((string) $candidate->peran);
+            if ($authRole !== 'SUPER_ADMIN' && ($candidate->id === 'usr_super_admin' || in_array($candidateRole, ['SUPER_ADMIN', 'ADMIN'], true))) {
                 return response()->json([
-                    'message' => 'Operasi ditolak: Akun Super Administrator tidak dapat dimodifikasi oleh Admin.',
+                    'message' => 'Operasi ditolak: Akun Admin dan Super Administrator hanya dapat diubah oleh Super Admin.',
                 ], 403);
             }
 
@@ -300,8 +301,28 @@ class AuthController extends Controller
             'profil_lengkap' => (bool) $lengkap,
         ];
 
+        $isEditingSelf = $user->id === $authUser->id;
+        $isEmailChange = ! empty($email) && trim(strtolower((string) $email)) !== trim(strtolower((string) $user->email));
+        $isPasswordChange = $request->has('password') && ! empty($request->password);
+
+        // Kata sandi pengguna lain hanya boleh diganti lewat endpoint reset password Admin
+        if ($isPasswordChange && ! $isEditingSelf) {
+            return response()->json([
+                'message' => 'Gunakan fitur reset password untuk mengganti kata sandi pengguna lain.',
+            ], 422);
+        }
+
+        // Mengganti email/kata sandi sendiri wajib konfirmasi kata sandi saat ini (cegah pengambilalihan via token curian)
+        if ($isEditingSelf && ($isEmailChange || $isPasswordChange)
+            && ! Hash::check((string) $request->input('current_password', ''), (string) $user->password)
+        ) {
+            return response()->json([
+                'message' => 'Kata sandi saat ini salah atau belum diisi. Wajib diisi untuk mengganti email atau kata sandi.',
+            ], 422);
+        }
+
         // Validasi dan update email jika diubah
-        if (! empty($email) && trim(strtolower((string) $email)) !== trim(strtolower((string) $user->email))) {
+        if ($isEmailChange) {
             if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 return response()->json(['message' => 'Format alamat email tidak valid.'], 422);
             }
@@ -328,7 +349,7 @@ class AuthController extends Controller
 
         // Update kata sandi baru jika dikirim
         $passwordChanged = false;
-        if ($request->has('password') && ! empty($request->password)) {
+        if ($isPasswordChange) {
             $rawPass = (string) $request->password;
             if (strlen($rawPass) < 6) {
                 return response()->json(['message' => 'Password minimal terdiri dari 6 karakter.'], 422);
