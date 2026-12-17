@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AttendanceRecord;
-use App\Models\LeaveRequest;
+use App\Models\DailyTaskLog;
 use App\Models\MonthlyWinner;
 use App\Models\PointEntry;
 use App\Models\User;
@@ -40,7 +40,7 @@ class LeaderboardTest extends TestCase
         $this->pendingEmployee = $this->makeUser('usr_pending', 'Pending', 'EMPLOYEE', 'PENDING');
     }
 
-    public function test_attendance_points_only_for_on_time_days_with_perfect_month_bonus(): void
+    public function test_attendance_points_only_for_on_time_days(): void
     {
         foreach ($this->workdaysOfNovember() as $workday) {
             $this->attendance($this->andi, $workday);
@@ -64,51 +64,43 @@ class LeaderboardTest extends TestCase
         $ranking = collect($response->json('peringkat'))->keyBy('user_id');
         $this->assertSame(['usr_andi', 'usr_budi', 'usr_citra'], $ranking->keys()->all());
 
-        $this->assertSame(240, $ranking['usr_andi']['total_poin']);
-        $this->assertSame(['PRESENSI' => 240, 'TUGAS' => 0, 'KOREKSI' => 0], $ranking['usr_andi']['rincian']);
+        $this->assertSame(105, $ranking['usr_andi']['total_poin']);
+        $this->assertSame(['PRESENSI' => 105, 'LOGBOOK' => 0, 'TUGAS' => 0, 'KOREKSI' => 0], $ranking['usr_andi']['rincian']);
         $this->assertSame(21, $ranking['usr_andi']['hari_tepat_waktu']);
 
-        $this->assertSame(190, $ranking['usr_budi']['total_poin']);
+        $this->assertSame(95, $ranking['usr_budi']['total_poin']);
         $this->assertSame(19, $ranking['usr_budi']['hari_tepat_waktu']);
 
-        $this->assertSame(10, $ranking['usr_citra']['total_poin']);
+        $this->assertSame(5, $ranking['usr_citra']['total_poin']);
     }
 
-    public function test_approved_leave_does_not_break_perfect_month_but_late_does(): void
+    public function test_logbook_points_only_for_same_day_entries_with_two_words(): void
     {
-        foreach ($this->workdaysOfNovember() as $workday) {
-            if ($workday !== '2026-11-10') {
-                $this->attendance($this->andi, $workday);
-                $this->attendance($this->budi, $workday, $workday === '2026-11-03' ? 'LATE' : 'ON_TIME', 5);
-            }
-        }
-        $this->approvedLeave($this->andi, 'SICK', '2026-11-10', '2026-11-10');
-        $this->approvedLeave($this->budi, 'SICK', '2026-11-10', '2026-11-10');
+        $this->dailyLog($this->andi, '2026-12-17', 'Selesai desain landing');
+        $this->dailyLog($this->budi, '2026-12-16', 'Selesai desain landing');
+        $this->dailyLog($this->citra, '2026-12-17', 'Selesai');
 
         Sanctum::actingAs($this->andi);
-        $ranking = collect($this->getJson('/api/leaderboard?periode=2026-11')->assertOk()->json('peringkat'))->keyBy('user_id');
+        $ranking = collect($this->getJson('/api/leaderboard')->assertOk()->json('peringkat'))->keyBy('user_id');
 
-        $this->assertSame(230, $ranking['usr_andi']['total_poin']);
-        $this->assertSame(190, $ranking['usr_budi']['total_poin']);
+        $this->assertSame(2, $ranking['usr_andi']['rincian']['LOGBOOK']);
+        $this->assertSame(0, $ranking['usr_budi']['total_poin']);
+        $this->assertSame(0, $ranking['usr_citra']['total_poin']);
     }
 
-    public function test_tiebreak_prefers_more_on_time_days(): void
+    public function test_tiebreak_prefers_more_task_points_then_more_on_time_days(): void
     {
         $this->attendance($this->andi, '2026-12-01');
-        $this->attendance($this->budi, '2026-12-01', 'LATE', 5);
-        PointEntry::create([
-            'pengguna_id' => $this->budi->id,
-            'sumber' => PointEntry::SOURCE_ADJUSTMENT,
-            'poin' => 10,
-            'keterangan' => 'Koreksi',
-            'tanggal' => '2026-12-02',
-        ]);
+        $this->attendance($this->andi, '2026-12-02');
+        $this->adjustment($this->budi, 'TUGAS', 10);
+        $this->attendance($this->citra, '2026-12-01');
+        $this->adjustment($this->citra, 'KOREKSI', 5);
 
         Sanctum::actingAs($this->andi);
         $ranking = $this->getJson('/api/leaderboard?periode=2026-12')->assertOk()->json('peringkat');
 
-        $this->assertSame([10, 10], [$ranking[0]['total_poin'], $ranking[1]['total_poin']]);
-        $this->assertSame('usr_andi', $ranking[0]['user_id']);
+        $this->assertSame([10, 10, 10], array_column($ranking, 'total_poin'));
+        $this->assertSame(['usr_budi', 'usr_andi', 'usr_citra'], array_column($ranking, 'user_id'));
     }
 
     public function test_rank_movement_compares_with_one_week_earlier(): void
@@ -177,7 +169,7 @@ class LeaderboardTest extends TestCase
         }
 
         $this->assertSame(25, PointEntry::where('referensi', 'tsk_clean')->value('poin'));
-        $this->assertSame(15, PointEntry::where('referensi', 'tsk_late')->value('poin'));
+        $this->assertSame(20, PointEntry::where('referensi', 'tsk_late')->value('poin'));
     }
 
     public function test_employee_only_sees_own_point_history(): void
@@ -193,7 +185,7 @@ class LeaderboardTest extends TestCase
         Sanctum::actingAs($this->admin);
         $this->getJson('/api/leaderboard/points?user_id=usr_budi')
             ->assertOk()
-            ->assertJsonPath('total_poin', 10);
+            ->assertJsonPath('total_poin', 5);
     }
 
     public function test_only_admin_can_adjust_points_with_a_reason(): void
@@ -268,17 +260,26 @@ class LeaderboardTest extends TestCase
         ]);
     }
 
-    private function approvedLeave(User $user, string $category, string $startDate, string $endDate): void
+    private function dailyLog(User $user, string $date, string $notes): void
     {
-        LeaveRequest::create([
-            'id' => 'lv_'.$user->id.'_'.$startDate,
+        DailyTaskLog::create([
             'pengguna_id' => $user->id,
             'nama_karyawan' => $user->nama,
-            'kategori_izin' => $category,
-            'tanggal_mulai' => $startDate,
-            'tanggal_selesai' => $endDate,
-            'alasan' => 'Demam',
-            'status_pengajuan' => 'APPROVED',
+            'tanggal' => $date,
+            'daftar_tugas' => [],
+            'catatan' => $notes,
+        ]);
+    }
+
+    private function adjustment(User $user, string $source, int $points): void
+    {
+        PointEntry::create([
+            'pengguna_id' => $user->id,
+            'sumber' => $source === 'TUGAS' ? PointEntry::SOURCE_TASK : PointEntry::SOURCE_ADJUSTMENT,
+            'referensi' => $source === 'TUGAS' ? 'tsk_'.$user->id : null,
+            'poin' => $points,
+            'keterangan' => 'Poin uji',
+            'tanggal' => '2026-12-02',
         ]);
     }
 
