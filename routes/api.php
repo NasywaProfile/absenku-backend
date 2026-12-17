@@ -86,6 +86,7 @@ Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function (
     Route::get('/leaderboard', [LeaderboardController::class, 'index']);
     Route::get('/leaderboard/winners', [LeaderboardController::class, 'winners']);
     Route::get('/leaderboard/points', [LeaderboardController::class, 'points']);
+    Route::get('/leaderboard/notifications', [LeaderboardController::class, 'notifications']);
 
     // Presensi (perhitungan Haversine, jam masuk WIB & keterlambatan otoritatif di server)
     Route::get('/attendance', [AttendanceController::class, 'index']);

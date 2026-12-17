@@ -7,6 +7,7 @@ use App\Models\PointEntry;
 use App\Models\User;
 use App\Support\InputSanitizer;
 use App\Support\LeaderboardService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -87,6 +88,29 @@ class LeaderboardController extends Controller
             'nama' => $targetUser->nama,
             'total_poin' => max(0, array_sum(array_column($events, 'poin'))),
             'riwayat' => $events,
+        ]);
+    }
+
+    /**
+     * Poin baru milik pengguna sejak waktu tertentu, untuk notifikasi "kamu dapat poin".
+     */
+    public function notifications(Request $request): JsonResponse
+    {
+        $validated = $request->validate(['sejak' => ['nullable', 'date']]);
+
+        $now = CarbonImmutable::now();
+        $since = isset($validated['sejak'])
+            ? CarbonImmutable::parse($validated['sejak'])->max($now->subDays(7))->min($now)
+            : $now;
+
+        $actor = $request->user();
+        $points = strtoupper((string) $actor->peran) === 'EMPLOYEE'
+            ? $this->leaderboardService->recentPointsFor($actor, $since)
+            : [];
+
+        return response()->json([
+            'sekarang' => $now->toIso8601String(),
+            'poin_baru' => $points,
         ]);
     }
 

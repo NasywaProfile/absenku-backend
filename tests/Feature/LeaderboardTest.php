@@ -172,6 +172,29 @@ class LeaderboardTest extends TestCase
         $this->assertSame(20, PointEntry::where('referensi', 'tsk_late')->value('poin'));
     }
 
+    public function test_notifications_list_new_points_since_given_time(): void
+    {
+        $this->attendance($this->andi, '2026-12-17');
+        $this->attendance($this->andi, '2026-12-16', 'LATE', 10);
+        $this->dailyLog($this->andi, '2026-12-17', 'Selesai desain landing');
+        $this->adjustment($this->andi, 'TUGAS', 30);
+        $this->attendance($this->budi, '2026-12-17');
+
+        Sanctum::actingAs($this->andi);
+        $response = $this->getJson('/api/leaderboard/notifications?sejak='.urlencode('2026-12-17T10:00:00+07:00'))->assertOk();
+
+        $this->assertSame([5, 2, 30], array_column($response->json('poin_baru'), 'poin'));
+
+        $this->getJson('/api/leaderboard/notifications?sejak='.urlencode('2026-12-17T19:00:00+07:00'))
+            ->assertOk()
+            ->assertJsonPath('poin_baru', []);
+
+        Sanctum::actingAs($this->admin);
+        $this->getJson('/api/leaderboard/notifications?sejak='.urlencode('2026-12-17T10:00:00+07:00'))
+            ->assertOk()
+            ->assertJsonPath('poin_baru', []);
+    }
+
     public function test_employee_only_sees_own_point_history(): void
     {
         $this->attendance($this->budi, '2026-12-01');

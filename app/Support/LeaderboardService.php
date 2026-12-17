@@ -179,6 +179,65 @@ class LeaderboardService
     }
 
     /**
+     * Poin yang baru masuk untuk satu karyawan sejak waktu tertentu, dipakai untuk notifikasi.
+     *
+     * @return list<array{id: string, poin: int, keterangan: string, waktu: string}>
+     */
+    public function recentPointsFor(User $user, CarbonImmutable $since): array
+    {
+        $sinceLocal = $since->setTimezone(config('app.timezone'));
+        $userId = (string) $user->id;
+        $recent = [];
+
+        AttendanceRecord::query()
+            ->where('pengguna_id', $userId)
+            ->where('created_at', '>', $sinceLocal)
+            ->get()
+            ->each(function (AttendanceRecord $record) use (&$recent): void {
+                $date = CarbonImmutable::parse(substr((string) $record->tanggal, 0, 10), self::TIMEZONE);
+                if (! $date->isWeekend() && $this->isAttendancePointEligible($record)) {
+                    $recent[] = $this->recentEntry('att_'.$record->id, self::POINTS_ON_TIME, 'Hadir tepat waktu', $record->created_at);
+                }
+            });
+
+        DailyTaskLog::query()
+            ->where('pengguna_id', $userId)
+            ->where('created_at', '>', $sinceLocal)
+            ->get()
+            ->each(function (DailyTaskLog $log) use (&$recent): void {
+                $date = CarbonImmutable::parse(substr((string) $log->getRawOriginal('tanggal'), 0, 10), self::TIMEZONE);
+                if (! $date->isWeekend() && $this->isLogPointEligible($log)) {
+                    $recent[] = $this->recentEntry('log_'.$log->id, self::POINTS_DAILY_LOG, 'Mengisi logbook harian', $log->created_at);
+                }
+            });
+
+        PointEntry::query()
+            ->where('pengguna_id', $userId)
+            ->where('created_at', '>', $sinceLocal)
+            ->get()
+            ->each(function (PointEntry $entry) use (&$recent): void {
+                $recent[] = $this->recentEntry('pt_'.$entry->id, (int) $entry->poin, (string) $entry->keterangan, $entry->created_at);
+            });
+
+        usort($recent, fn (array $left, array $right): int => $left['waktu'] <=> $right['waktu']);
+
+        return $recent;
+    }
+
+    /**
+     * @return array{id: string, poin: int, keterangan: string, waktu: string}
+     */
+    private function recentEntry(string $id, int $points, string $description, mixed $createdAt): array
+    {
+        return [
+            'id' => $id,
+            'poin' => $points,
+            'keterangan' => $description,
+            'waktu' => CarbonImmutable::parse($createdAt)->toIso8601String(),
+        ];
+    }
+
+    /**
      * Menyelaraskan poin tugas di riwayat_poin dengan status tugas terkini.
      */
     public function syncTaskPoints(KanbanTask $task): void
@@ -358,11 +417,8 @@ class LeaderboardService
             ->get()
             ->each(function (AttendanceRecord $record) use (&$eventsByUser, $workdays): void {
                 $date = substr((string) $record->tanggal, 0, 10);
-                $isCounted = isset($workdays[$date])
-                    && strtoupper((string) $record->status_lokasi) !== 'OUT_OF_RANGE'
-                    && strtoupper((string) $record->status_kehadiran) !== 'LATE';
 
-                if ($isCounted) {
+                if (isset($workdays[$date]) && $this->isAttendancePointEligible($record)) {
                     $eventsByUser[(string) $record->pengguna_id][] = $this->event($date, self::CATEGORY_ATTENDANCE, self::POINTS_ON_TIME, 'Hadir tepat waktu', true);
                 }
             });
@@ -373,11 +429,8 @@ class LeaderboardService
             ->get()
             ->each(function (DailyTaskLog $log) use (&$eventsByUser, $workdays): void {
                 $date = substr((string) $log->getRawOriginal('tanggal'), 0, 10);
-                $isCounted = isset($workdays[$date])
-                    && $log->created_at?->setTimezone(self::TIMEZONE)->toDateString() === $date
-                    && $this->countLogWords($log) >= self::MIN_LOG_WORDS;
 
-                if ($isCounted) {
+                if (isset($workdays[$date]) && $this->isLogPointEligible($log)) {
                     $eventsByUser[(string) $log->pengguna_id][] = $this->event($date, self::CATEGORY_DAILY_LOG, self::POINTS_DAILY_LOG, 'Mengisi logbook');
                 }
             });
@@ -396,6 +449,26 @@ class LeaderboardService
             });
 
         return $eventsByUser;
+    }
+
+    /**
+     * Presensi hanya memberi poin bila tepat waktu dan berada di dalam jangkauan kantor.
+     */
+    private function isAttendancePointEligible(AttendanceRecord $record): bool
+    {
+        return strtoupper((string) $record->status_lokasi) !== 'OUT_OF_RANGE'
+            && strtoupper((string) $record->status_kehadiran) !== 'LATE';
+    }
+
+    /**
+     * Logbook hanya memberi poin bila diisi pada tanggal yang sama dan memuat minimal 2 kata.
+     */
+    private function isLogPointEligible(DailyTaskLog $log): bool
+    {
+        $date = substr((string) $log->getRawOriginal('tanggal'), 0, 10);
+
+        return $log->created_at?->setTimezone(self::TIMEZONE)->toDateString() === $date
+            && $this->countLogWords($log) >= self::MIN_LOG_WORDS;
     }
 
     /**
