@@ -15,6 +15,11 @@ class AttendanceController extends Controller
 {
     private const EARTH_RADIUS_METERS = 6371000;
 
+    /**
+     * Batas maksimal jam perangkat boleh lebih awal dari jam server (jeda koneksi singkat saat presensi).
+     */
+    private const DEVICE_TIME_TOLERANCE_MINUTES = 15;
+
     public function index(Request $request)
     {
         $user = $request->user();
@@ -72,7 +77,7 @@ class AttendanceController extends Controller
             if (! $targetUser && $requestedUserName) {
                 $targetUser = User::whereRaw('LOWER(nama) = ?', [strtolower(trim((string) $requestedUserName))])->first();
                 if (! $targetUser) {
-                    $targetUser = User::whereRaw('LOWER(nama) LIKE ?', ['%' . strtolower(trim((string) $requestedUserName)) . '%'])->first();
+                    $targetUser = User::whereRaw('LOWER(nama) LIKE ?', ['%'.strtolower(trim((string) $requestedUserName)).'%'])->first();
                 }
             }
             if (! $targetUser) {
@@ -87,7 +92,7 @@ class AttendanceController extends Controller
         } elseif ($isAdmin && $requestedUserName && strtolower(trim((string) $requestedUserName)) !== strtolower(trim((string) $user->nama))) {
             $targetUser = User::whereRaw('LOWER(nama) = ?', [strtolower(trim((string) $requestedUserName))])->first();
             if (! $targetUser) {
-                $targetUser = User::whereRaw('LOWER(nama) LIKE ?', ['%' . strtolower(trim((string) $requestedUserName)) . '%'])->first();
+                $targetUser = User::whereRaw('LOWER(nama) LIKE ?', ['%'.strtolower(trim((string) $requestedUserName)).'%'])->first();
             }
             if (! $targetUser) {
                 return response()->json(['message' => 'Pengguna target tidak ditemukan.'], 404);
@@ -124,22 +129,38 @@ class AttendanceController extends Controller
         $today = $nowWib->toDateString();
         $jamMasuk = $nowWib->format('H:i:s');
 
-        // Terima tanggal & jam presensi yang tersimpan di perangkat (misal saat sinkronisasi tertunda/offline)
         $requestedDate = $request->input('date', $request->input('tanggal'));
         $requestedTime = $request->input('clock_in_time', $request->input('jam_masuk'));
 
-        if ($requestedDate && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $requestedDate)) {
-            if ($requestedDate <= $today) {
-                $today = (string) $requestedDate;
+        // Presensi masuk hanya boleh dicatat untuk hari ini (WIB); tanggal lain hanya boleh memperbarui catatan yang sudah ada
+        if ($requestedDate && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $requestedDate) && $requestedDate !== $today) {
+            $existingOnDate = AttendanceRecord::where('pengguna_id', $targetUser->id)
+                ->where('tanggal', (string) $requestedDate)
+                ->first();
+
+            if ($existingOnDate && $catatan !== null) {
+                $existingOnDate->update(['catatan' => $catatan !== '' ? $catatan : null]);
+
+                return response()->json([
+                    'message' => 'Alasan / catatan presensi berhasil disimpan.',
+                    'record' => $existingOnDate->fresh(),
+                ], 200);
             }
+
+            return response()->json([
+                'message' => 'Presensi masuk hanya dapat dicatat untuk hari ini.',
+            ], 422);
         }
 
+        // Jam dari perangkat hanya dipakai untuk menutup jeda koneksi singkat; selebihnya jam server yang berlaku
         $evalCarbon = $nowWib;
         if ($requestedTime && preg_match('/^\d{1,2}:\d{2}(:\d{2})?$/', (string) $requestedTime)) {
-            $cleanTime = strlen((string) $requestedTime) === 5 ? ((string) $requestedTime) . ':00' : (string) $requestedTime;
+            $cleanTime = strlen((string) $requestedTime) === 5 ? ((string) $requestedTime).':00' : (string) $requestedTime;
             try {
-                $parsedTime = Carbon::createFromFormat('Y-m-d H:i:s', $today . ' ' . $cleanTime, 'Asia/Jakarta');
-                if ($parsedTime->lessThanOrEqualTo($nowWib->copy()->addMinutes(5))) {
+                $parsedTime = Carbon::createFromFormat('Y-m-d H:i:s', $today.' '.$cleanTime, 'Asia/Jakarta');
+                $isWithinSyncWindow = $parsedTime->lessThanOrEqualTo($nowWib)
+                    && $parsedTime->greaterThanOrEqualTo($nowWib->copy()->subMinutes(self::DEVICE_TIME_TOLERANCE_MINUTES));
+                if ($isWithinSyncWindow) {
                     $jamMasuk = $parsedTime->format('H:i:s');
                     $evalCarbon = $parsedTime;
                 }
@@ -249,7 +270,7 @@ class AttendanceController extends Controller
         );
 
         $record = AttendanceRecord::create([
-            'id' => 'att_' . time() . '_' . Str::random(6),
+            'id' => 'att_'.time().'_'.Str::random(6),
             'pengguna_id' => $targetUser->id,
             'tanggal' => $today,
             'nama_karyawan' => $targetUser->nama,
@@ -289,7 +310,7 @@ class AttendanceController extends Controller
         if ($cleanJam === '' || $cleanJam === '-') {
             $jamMasuk = '08:00:00';
         } elseif (preg_match('/^\d{1,2}:\d{2}$/', $cleanJam)) {
-            $jamMasuk = str_pad($cleanJam, 5, '0', STR_PAD_LEFT) . ':00';
+            $jamMasuk = str_pad($cleanJam, 5, '0', STR_PAD_LEFT).':00';
         } elseif (preg_match('/^\d{1,2}:\d{2}:\d{2}$/', $cleanJam)) {
             $jamMasuk = str_pad($cleanJam, 8, '0', STR_PAD_LEFT);
         } else {
@@ -326,7 +347,7 @@ class AttendanceController extends Controller
             ->where('tanggal', $today)
             ->first();
 
-        $recordId = $existing ? $existing->id : ('att_' . time() . '_' . Str::random(6));
+        $recordId = $existing ? $existing->id : ('att_'.time().'_'.Str::random(6));
 
         $record = AttendanceRecord::updateOrCreate(
             [
