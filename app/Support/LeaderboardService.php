@@ -337,9 +337,9 @@ class LeaderboardService
         return [
             ['aktivitas' => 'Hadir tepat waktu (WFO, WFH/Dinas yang disetujui)', 'poin' => '+'.self::POINTS_ON_TIME],
             ['aktivitas' => 'Mengisi logbook di hari kerja (maks. 1x/hari)', 'poin' => '+'.self::POINTS_DAILY_LOG],
-            ['aktivitas' => 'Tugas disetujui Admin (Low / Medium / High / Urgent)', 'poin' => $priorityText],
+            ['aktivitas' => 'Tugas selesai (Low / Medium / High / Urgent)', 'poin' => $priorityText],
             ['aktivitas' => 'Tugas diserahkan sebelum tenggat', 'poin' => '+'.self::POINTS_TASK_BEFORE_DEADLINE],
-            ['aktivitas' => 'Tugas disetujui tanpa revisi (maks. 1x per tugas)', 'poin' => '+'.self::POINTS_TASK_WITHOUT_REVISION],
+            ['aktivitas' => 'Tugas selesai tanpa revisi (maks. 1x per tugas)', 'poin' => '+'.self::POINTS_TASK_WITHOUT_REVISION],
         ];
     }
 
