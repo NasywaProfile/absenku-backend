@@ -54,12 +54,28 @@ class EmailController extends Controller
         $safeHtml = ! empty($validated['html'])
             ? InputSanitizer::sanitizeEmailHtml($validated['html'])
             : '';
+        $plainText = $validated['text'] ?? '';
+
+        if (! in_array($callerRole, ['SUPER_ADMIN', 'ADMIN'], true)) {
+            $allowedOrigins = [...(array) config('cors.allowed_origins', []), (string) config('app.url', '')];
+            $safeHtml = InputSanitizer::restrictEmailLinks($safeHtml, $allowedOrigins);
+            $plainText = (string) preg_replace('/https?:\/\/\S+/i', '[tautan dihapus]', $plainText);
+        }
+
+        // Cantumkan pemicu email agar penerima tahu siapa yang mengirim dan penyalahgunaan bisa ditelusuri
+        $senderNote = 'Email ini dikirim otomatis oleh in-Time atas aktivitas '.$user->nama.' ('.$user->email.').';
+        if ($safeHtml !== '') {
+            $safeHtml .= '<p style="font-size:11px;color:#64748b;margin-top:16px;">'.e($senderNote).'</p>';
+        }
+        $plainText = trim($plainText."\n\n".$senderNote);
+
+        Log::info('[EmailController] Notifikasi dikirim', ['pengirim_id' => $user->id, 'tujuan' => $to]);
 
         $result = $this->dispatchEmail([
             'to' => $validated['to'],
             'subject' => $validated['subject'],
             'html' => $safeHtml,
-            'text' => $validated['text'] ?? '',
+            'text' => $plainText,
         ]);
 
         return response()->json(
@@ -93,11 +109,12 @@ class EmailController extends Controller
         $defaultMailer = strtolower((string) config('mail.default', 'smtp'));
         if (in_array($defaultMailer, ['array', 'log'], true)) {
             Log::info("[EmailController] Simulasi pengiriman email ({$defaultMailer}) ke {$to}: {$subject}");
+
             return [
                 'status' => 200,
                 'body' => [
                     'success' => true,
-                    'message' => 'Email notifikasi berhasil dicatat pada mode ' . $defaultMailer . ' untuk ' . $to,
+                    'message' => 'Email notifikasi berhasil dicatat pada mode '.$defaultMailer.' untuk '.$to,
                 ],
             ];
         }
@@ -142,11 +159,11 @@ class EmailController extends Controller
                     $sent = true;
                     Log::info("[EmailController] Email berhasil terkirim ke {$to} via Resend API");
                 } else {
-                    $errors[] = 'Resend API: ' . $response->body();
-                    Log::warning('[EmailController] Resend API gagal: ' . $response->body());
+                    $errors[] = 'Resend API: '.$response->body();
+                    Log::warning('[EmailController] Resend API gagal: '.$response->body());
                 }
             } catch (\Throwable $e) {
-                $errors[] = 'Resend Exception: ' . $e->getMessage();
+                $errors[] = 'Resend Exception: '.$e->getMessage();
             }
         }
 
@@ -169,7 +186,7 @@ class EmailController extends Controller
                         $transport->setPassword($smtpPassword);
                         $mailer = new Mailer($transport);
 
-                        $email = (new Email())
+                        $email = (new Email)
                             ->from(new Address($fromAddress ?: $smtpUser, $fromName))
                             ->to($to)
                             ->subject($subject)
@@ -183,8 +200,8 @@ class EmailController extends Controller
                         $sent = true;
                         Log::info("[EmailController] Email berhasil terkirim ke {$to} via SMTP (port {$port})");
                     } catch (\Throwable $e) {
-                        $errors[] = "SMTP port {$port}: " . $e->getMessage();
-                        Log::warning("[EmailController] SMTP port {$port} gagal: " . $e->getMessage());
+                        $errors[] = "SMTP port {$port}: ".$e->getMessage();
+                        Log::warning("[EmailController] SMTP port {$port} gagal: ".$e->getMessage());
                     }
                 }
             }
@@ -195,7 +212,7 @@ class EmailController extends Controller
                 'status' => 200,
                 'body' => [
                     'success' => true,
-                    'message' => 'Email notifikasi berhasil dikirimkan ke ' . $to,
+                    'message' => 'Email notifikasi berhasil dikirimkan ke '.$to,
                 ],
             ];
         }

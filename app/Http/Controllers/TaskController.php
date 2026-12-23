@@ -5,11 +5,15 @@ namespace App\Http\Controllers;
 use App\Models\DailyTaskLog;
 use App\Models\KanbanTask;
 use App\Support\InputSanitizer;
+use App\Support\LeaderboardService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 class TaskController extends Controller
 {
+    public function __construct(private LeaderboardService $leaderboardService) {}
+
     // ================= Logbook Harian =================
     public function getDailyLogs(Request $request)
     {
@@ -28,6 +32,7 @@ class TaskController extends Controller
         }
 
         $logs = $query->orderBy('tanggal', 'desc')->get();
+
         return response()->json($logs);
     }
 
@@ -64,6 +69,25 @@ class TaskController extends Controller
         ]);
     }
 
+    public function deleteDailyLog(Request $request)
+    {
+        $user = $request->user();
+        $tanggal = (string) $request->input('tanggal', $request->input('date', ''));
+        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal)) {
+            return response()->json(['message' => 'Format tanggal logbook harus YYYY-MM-DD.'], 422);
+        }
+
+        $deleted = DailyTaskLog::query()
+            ->where('pengguna_id', $user->id)
+            ->whereDate('tanggal', $tanggal)
+            ->delete();
+
+        return response()->json([
+            'message' => 'Catatan logbook harian berhasil dihapus.',
+            'deleted' => $deleted,
+        ]);
+    }
+
     /**
      * Menormalisasi input tenggat waktu menjadi format Y-m-d atau null agar aman di strict MySQL DATE.
      */
@@ -97,6 +121,7 @@ class TaskController extends Controller
     public function getKanbanTasks(Request $request)
     {
         $tasks = KanbanTask::orderBy('created_at', 'desc')->get();
+
         return response()->json($tasks);
     }
 
@@ -147,7 +172,7 @@ class TaskController extends Controller
         if (! is_array($lampiran)) {
             $lampiran = [];
         }
-        if (\App\Support\InputSanitizer::findUnsafeMediaUrl($lampiran) !== null || ! $validAvatar) {
+        if (InputSanitizer::findUnsafeMediaUrl($lampiran) !== null || ! $validAvatar) {
             return response()->json([
                 'message' => 'Lampiran tugas mengandung skema URL atau tipe berkas yang tidak diizinkan.',
             ], 422);
@@ -155,7 +180,7 @@ class TaskController extends Controller
 
         $taskId = trim((string) ($request->input('id') ?? ''));
         if ($taskId === '') {
-            $taskId = 'tsk_' . time() . '_' . Str::random(4);
+            $taskId = 'tsk_'.time().'_'.Str::random(4);
         } elseif (strlen($taskId) > 50 || preg_match('/^[a-zA-Z0-9._:-]+$/', $taskId) !== 1) {
             return response()->json(['message' => 'Format ID tugas tidak valid.'], 422);
         }
@@ -188,8 +213,11 @@ class TaskController extends Controller
                 'catatan_revisi' => $catatanRevisi !== null ? (string) $catatanRevisi : ($existingTask?->catatan_revisi),
                 'catatan_penyerahan' => $catatanPenyerahan !== null ? (string) $catatanPenyerahan : ($existingTask?->catatan_penyerahan),
                 'aktivitas' => ! empty($aktivitas) ? $aktivitas : ($existingTask?->aktivitas ?? []),
+                ...$this->statusTransitionAttributes($status, $existingTask),
             ]
         );
+
+        $this->leaderboardService->syncTaskPoints($task);
 
         return response()->json([
             'message' => 'Tugas proyek berhasil dibuat.',
@@ -237,7 +265,7 @@ class TaskController extends Controller
             if (! is_array($lampiranUpdate)) {
                 $lampiranUpdate = [];
             }
-            if (\App\Support\InputSanitizer::findUnsafeMediaUrl($lampiranUpdate) !== null) {
+            if (InputSanitizer::findUnsafeMediaUrl($lampiranUpdate) !== null) {
                 return response()->json([
                     'message' => 'Lampiran tugas mengandung skema URL atau tipe berkas yang tidak diizinkan.',
                 ], 422);
@@ -313,7 +341,12 @@ class TaskController extends Controller
             }
         }
 
+        if (isset($data['status_tugas'])) {
+            $data = [...$data, ...$this->statusTransitionAttributes($data['status_tugas'], $task)];
+        }
+
         $task->update($data);
+        $this->leaderboardService->syncTaskPoints($task);
 
         return response()->json([
             'message' => 'Tugas proyek berhasil diperbarui.',
@@ -321,19 +354,68 @@ class TaskController extends Controller
         ]);
     }
 
+    /**
+     * Atribut tambahan saat status tugas berubah: hitung revisi dan catat waktu penyerahan pertama.
+     *
+     * @return array{jumlah_revisi?: int, waktu_diserahkan?: Carbon}
+     */
+    private function statusTransitionAttributes(string $newStatus, ?KanbanTask $existingTask): array
+    {
+        $previousStatus = $existingTask ? strtoupper((string) $existingTask->status_tugas) : null;
+        if ($newStatus === $previousStatus) {
+            return [];
+        }
+
+        if ($newStatus === 'REVISION') {
+            return ['jumlah_revisi' => (int) ($existingTask?->jumlah_revisi ?? 0) + 1];
+        }
+
+        if (in_array($newStatus, ['DONE', 'REVIEWED'], true) && ! $existingTask?->waktu_diserahkan) {
+            return ['waktu_diserahkan' => now()];
+        }
+
+        return [];
+    }
+
     public function deleteKanbanTask(Request $request, $id)
     {
         $user = $request->user();
-        $role = strtoupper((string) ($user->peran ?? ''));
-        if (! $user || ! in_array($role, ['SUPER_ADMIN', 'ADMIN'], true)) {
-            return response()->json([
-                'message' => 'Unauthorized. Hanya Admin atau Super Admin yang dapat menghapus tugas proyek.',
-            ], 403);
+        if (! $user) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
         }
 
+        $role = strtoupper((string) ($user->peran ?? ''));
+        $isAdmin = in_array($role, ['SUPER_ADMIN', 'ADMIN'], true);
+
         $task = KanbanTask::find($id);
-        if ($task) {
-            $task->delete();
+        if (! $task) {
+            return response()->json([
+                'message' => 'Tugas proyek berhasil dihapus.',
+            ], 200);
+        }
+
+        if (! $isAdmin) {
+            $status = strtoupper((string) ($task->status_tugas ?? ''));
+            $isAssignedToUser = (string) ($task->ditugaskan_ke ?? '') === (string) $user->id;
+            if (! $isAssignedToUser && is_array($task->daftar_anggota)) {
+                foreach ($task->daftar_anggota as $member) {
+                    if (is_array($member) && (string) ($member['id'] ?? '') === (string) $user->id) {
+                        $isAssignedToUser = true;
+                        break;
+                    }
+                }
+            }
+
+            if (! $isAssignedToUser || $status !== 'REVIEWED') {
+                return response()->json([
+                    'message' => 'Hanya tugas milik Anda yang sudah selesai yang dapat dihapus.',
+                ], 403);
+            }
+        }
+
+        $task->delete();
+        if ($isAdmin) {
+            $this->leaderboardService->removeTaskPoints((string) $task->id);
         }
 
         return response()->json([

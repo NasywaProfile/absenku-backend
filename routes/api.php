@@ -4,6 +4,7 @@ use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\EmailController;
+use App\Http\Controllers\LeaderboardController;
 use App\Http\Controllers\LeaveController;
 use App\Http\Controllers\OfficeConfigController;
 use App\Http\Controllers\TaskController;
@@ -21,16 +22,18 @@ Route::get('/login', function () {
 // Konfigurasi Kantor & Geofence Publik (dapat dibaca klien sebelum & sesudah login untuk radar presensi & profil kantor)
 Route::get('/office-config', [OfficeConfigController::class, 'show'])->middleware('throttle:60,1');
 
-// Reset Password Mandiri Publik (Memerlukan verifikasi Email + Nama Lengkap terdaftar)
-Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:60,1');
+// Reset Password Mandiri Publik (kode verifikasi 6 digit dikirim ke email terdaftar)
+Route::post('/forgot-password/request-code', [AuthController::class, 'requestPasswordResetCode'])->middleware('throttle:5,1');
+Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:10,1');
 
 // Rute fallback akses lampiran publik melalui prefix /api
 Route::get('/storage/uploads/{filename}', function ($filename) {
     $cleanFilename = basename($filename);
-    $path = storage_path('app/public/uploads/' . $cleanFilename);
+    $path = storage_path('app/public/uploads/'.$cleanFilename);
     if (! file_exists($path) || ! is_file($path)) {
         abort(404, 'Berkas lampiran tidak ditemukan.');
     }
+
     return response()->file($path);
 })->where('filename', '[a-zA-Z0-9_\.-]+');
 
@@ -74,8 +77,15 @@ Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function (
         Route::post('/leaves/{id}/reject', [LeaveController::class, 'reject']);
 
         Route::post('/kanban-tasks', [TaskController::class, 'storeKanbanTask']);
-        Route::delete('/kanban-tasks/{id}', [TaskController::class, 'deleteKanbanTask']);
+
+        Route::post('/leaderboard/adjustments', [LeaderboardController::class, 'storeAdjustment']);
     });
+
+    // Leaderboard poin karyawan bulanan
+    Route::get('/leaderboard', [LeaderboardController::class, 'index']);
+    Route::get('/leaderboard/winners', [LeaderboardController::class, 'winners']);
+    Route::get('/leaderboard/points', [LeaderboardController::class, 'points']);
+    Route::get('/leaderboard/notifications', [LeaderboardController::class, 'notifications']);
 
     // Presensi (perhitungan Haversine, jam masuk WIB & keterlambatan otoritatif di server)
     Route::get('/attendance', [AttendanceController::class, 'index']);
@@ -90,8 +100,10 @@ Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function (
     // Logbook Harian & Tugas Proyek (Kanban)
     Route::get('/daily-logs', [TaskController::class, 'getDailyLogs']);
     Route::post('/daily-logs', [TaskController::class, 'saveDailyLog']);
+    Route::delete('/daily-logs', [TaskController::class, 'deleteDailyLog']);
     Route::get('/kanban-tasks', [TaskController::class, 'getKanbanTasks']);
     Route::match(['put', 'post'], '/kanban-tasks/{id}', [TaskController::class, 'updateKanbanTask']);
+    Route::delete('/kanban-tasks/{id}', [TaskController::class, 'deleteKanbanTask']);
 
     // Ruang Diskusi & Obrolan Tim
     Route::get('/chat/topics', [ChatController::class, 'getTopics']);

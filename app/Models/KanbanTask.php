@@ -10,7 +10,9 @@ class KanbanTask extends Model
     use HasFactory;
 
     protected $table = 'tugas_proyek';
+
     protected $keyType = 'string';
+
     public $incrementing = false;
 
     protected $fillable = [
@@ -29,6 +31,8 @@ class KanbanTask extends Model
         'catatan_revisi',
         'catatan_penyerahan',
         'aktivitas',
+        'jumlah_revisi',
+        'waktu_diserahkan',
     ];
 
     protected function casts(): array
@@ -37,6 +41,8 @@ class KanbanTask extends Model
             'daftar_anggota' => 'array',
             'lampiran' => 'array',
             'aktivitas' => 'array',
+            'jumlah_revisi' => 'integer',
+            'waktu_diserahkan' => 'datetime',
         ];
     }
 
@@ -57,18 +63,73 @@ class KanbanTask extends Model
         'activities',
     ];
 
-    public function getTitleAttribute() { return $this->judul_tugas; }
-    public function getDescriptionAttribute() { return $this->deskripsi; }
-    public function getStatusAttribute() { return $this->status_tugas; }
-    public function getPriorityAttribute() { return $this->prioritas; }
-    public function getAssignedToAttribute() { return $this->ditugaskan_ke; }
-    public function getAssignedNameAttribute() { return $this->nama_petugas; }
-    public function getAssignedAvatarAttribute() { return $this->foto_petugas; }
-    public function getAssigneesAttribute() { return $this->daftar_anggota; }
-    public function getCreatedByAttribute() { return $this->dibuat_oleh; }
-    public function getDueDateAttribute() { return $this->tenggat_waktu; }
-    public function getAttachmentsAttribute() { return $this->lampiran ?? []; }
-    public function getReviewNotesAttribute() { return $this->catatan_revisi; }
-    public function getSubmissionNotesAttribute() { return $this->catatan_penyerahan; }
-    public function getActivitiesAttribute() { return $this->aktivitas ?? []; }
+    public function getTitleAttribute()
+    {
+        return $this->judul_tugas;
+    }
+
+    public function getDescriptionAttribute()
+    {
+        return $this->deskripsi;
+    }
+
+    public function getStatusAttribute()
+    {
+        return $this->status_tugas;
+    }
+
+    public function getPriorityAttribute()
+    {
+        return $this->prioritas;
+    }
+
+    public function getAssignedToAttribute()
+    {
+        return $this->ditugaskan_ke;
+    }
+
+    public function getAssignedNameAttribute()
+    {
+        return $this->nama_petugas;
+    }
+
+    public function getAssignedAvatarAttribute()
+    {
+        return $this->foto_petugas;
+    }
+
+    public function getAssigneesAttribute()
+    {
+        return $this->daftar_anggota;
+    }
+
+    public function getCreatedByAttribute()
+    {
+        return $this->dibuat_oleh;
+    }
+
+    public function getDueDateAttribute()
+    {
+        return $this->tenggat_waktu;
+    }
+
+    public function getAttachmentsAttribute()
+    {
+        return $this->lampiran ?? [];
+    }
+
+    public function getReviewNotesAttribute()
+    {
+        return $this->catatan_revisi;
+    }
+
+    public function getSubmissionNotesAttribute()
+    {
+        return $this->catatan_penyerahan;
+    }
+
+    public function getActivitiesAttribute()
+    {
+        return $this->aktivitas ?? [];
+    }
 }

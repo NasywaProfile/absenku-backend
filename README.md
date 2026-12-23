@@ -121,6 +121,8 @@ Mengelola kartu alur kerja pada papan Kanban kolaboratif tim.
 * **`dibuat_oleh`** (`VARCHAR(100)`, nullable) : Pembuat tugas (Admin / Lead).
 * **`tenggat_waktu`** (`DATE`, nullable) : Batas akhir pengerjaan.
 * **`lampiran`** (`JSON`, nullable) : Lampiran dokumen kerja.
+* **`jumlah_revisi`** (`INT UNSIGNED`, default 0) : Berapa kali Admin meminta revisi; dipakai untuk poin leaderboard.
+* **`waktu_diserahkan`** (`TIMESTAMP`, nullable) : Waktu tugas pertama kali diserahkan (`DONE`); dibandingkan dengan tenggat untuk poin leaderboard.
 
 ---
 
@@ -162,6 +164,37 @@ Tabel standar resmi dari **Laravel Sanctum** untuk pengelolaan token otentikasi 
 
 ---
 
+### 10. Tabel: `reset_kata_sandi`
+Menyimpan kode verifikasi sementara untuk reset kata sandi mandiri (`POST /api/forgot-password/request-code` lalu `POST /api/forgot-password`).
+* **`email`** (`VARCHAR(255)`, Primary Key) : Email akun yang meminta reset.
+* **`kode_hash`** (`VARCHAR(255)`) : Hash bcrypt dari kode 6 digit yang dikirim ke email (kode asli tidak pernah disimpan).
+* **`percobaan`** (`TINYINT`) : Jumlah percobaan kode yang salah; kode hangus setelah 5 kali salah.
+* **`kedaluwarsa_pada`** (`TIMESTAMP`) : Batas waktu berlaku kode (15 menit sejak dikirim).
+* **`created_at`, `updated_at`** (`TIMESTAMP`) : Waktu pencatatan data.
+
+### 11. Tabel: `riwayat_poin`
+Buku besar poin leaderboard untuk tugas yang di-ACC dan koreksi manual Admin. Poin presensi (+5 tepat waktu; terlambat 0) dan logbook (+2 bila diisi pada hari kerja itu juga, minimal 2 kata) dihitung langsung dari tabel `presensi` dan `logbook_harian`; tugas di-ACC memberi poin sesuai prioritas (LOW +10, MEDIUM +15, HIGH +25, URGENT +35), +5 bila diserahkan sebelum/tepat tenggat, dan +10 bila tanpa revisi. Jika total poin sama, urutan ditentukan poin tugas, hari tepat waktu, lalu siapa yang lebih dulu mencapai poin tersebut.
+* **`id`** (`BIGINT`, Primary Key) : ID entri poin.
+* **`pengguna_id`** (`VARCHAR(50)`) : Karyawan penerima poin.
+* **`sumber`** (`VARCHAR(30)`) : Asal poin (`TUGAS` atau `KOREKSI`).
+* **`referensi`** (`VARCHAR(100)`, nullable) : ID tugas atau ID koreksi; unik bersama `pengguna_id` dan `sumber`.
+* **`poin`** (`INT`) : Jumlah poin (boleh negatif untuk koreksi).
+* **`keterangan`** (`VARCHAR(500)`) : Penjelasan perhitungan atau alasan koreksi.
+* **`tanggal`** (`DATE`) : Tanggal poin dihitung ke periode bulanan.
+* **`dibuat_oleh`** (`VARCHAR(50)`, nullable) : Admin pembuat koreksi.
+* **`created_at`, `updated_at`** (`TIMESTAMP`) : Waktu pencatatan data.
+
+### 12. Tabel: `pemenang_bulanan`
+Arsip 3 besar leaderboard yang dikunci otomatis tiap tanggal 1 pukul 00:05 WIB (`php artisan leaderboard:finalize`).
+* **`id`** (`BIGINT`, Primary Key) : ID baris.
+* **`periode`** (`CHAR(7)`) : Bulan `YYYY-MM`; unik bersama `peringkat`.
+* **`peringkat`** (`TINYINT`) : Posisi 1–3.
+* **`pengguna_id`**, **`nama_karyawan`**, **`foto_karyawan`**, **`divisi`** : Salinan data karyawan saat dikunci.
+* **`total_poin`** (`INT`) : Total poin pada periode tersebut.
+* **`created_at`, `updated_at`** (`TIMESTAMP`) : Waktu pencatatan data.
+
+---
+
 ## ⚡ Cara Menjalankan Backend & Praktik Produksi
 
 ### 1. Lingkungan Lokal (Development)
@@ -184,6 +217,7 @@ API siap digunakan pada: `http://127.0.0.1:8000/api`
 ### 2. Aturan Wajib Server Produksi
 * **JANGAN PERNAH** menjalankan `php artisan migrate:fresh` pada server produksi (diblokir otomatis saat `APP_ENV=production`). Gunakan `php artisan migrate --force` hanya setelah membuat backup.
 * **Setel `.env` produksi:** `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://domain-anda`, `APP_FORCE_HTTPS=true`, `SESSION_SECURE_COOKIE=true`, dan `CORS_ALLOWED_ORIGINS=https://domain-anda`.
+* **Proxy tepercaya:** isi `TRUSTED_PROXIES` dengan IP/CIDR reverse proxy atau load balancer (default hanya `127.0.0.1,::1`). Jangan pakai `*`, karena siapa pun bisa memalsukan IP lewat header `X-Forwarded-For` untuk melewati rate limit. `CORS_ALLOWED_ORIGINS` juga menentukan domain yang boleh muncul sebagai link di email notifikasi karyawan.
 * **Aktifkan Backup Database Otomatis:**
   Jalankan manual: `php artisan db:backup` (tersimpan terkompresi di `storage/app/backups/` dengan retensi 14 hari), dan pasang Laravel scheduler cron di server:
   ```cron

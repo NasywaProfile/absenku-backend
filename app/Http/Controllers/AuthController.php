@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Support\InputSanitizer;
+use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -12,6 +14,12 @@ use Illuminate\Support\Str;
 
 class AuthController extends Controller
 {
+    private const RESET_CODE_TTL_MINUTES = 15;
+
+    private const RESET_CODE_MAX_ATTEMPTS = 5;
+
+    private const RESET_CODE_RESEND_COOLDOWN_SECONDS = 60;
+
     private function findTargetUser(string $id, ?string $fallbackEmail = null): ?User
     {
         $byId = User::where('id', $id)->first();
@@ -72,12 +80,13 @@ class AuthController extends Controller
                     'message' => 'Alamat email ini sudah terdaftar dan sedang dalam antrean persetujuan Administrator.',
                 ], 422);
             }
+
             return response()->json([
                 'message' => 'Alamat email ini sudah pernah terdaftar dan tidak aktif. Silakan hubungi Administrator.',
             ], 422);
         }
 
-        $userId = 'usr_' . time() . '_' . Str::random(6);
+        $userId = 'usr_'.time().'_'.Str::random(6);
 
         // Akun pendaftar baru selalu dipaksa menjadi EMPLOYEE dengan status PENDING_APPROVAL
         $user = User::create([
@@ -90,7 +99,7 @@ class AuthController extends Controller
             'tipe_kepegawaian' => $tipe,
             'divisi' => $divisi,
             'jabatan' => $jabatan,
-            'foto_profil' => 'https://api.dicebear.com/7.x/avataaars/svg?seed=' . urlencode($nama),
+            'foto_profil' => 'https://api.dicebear.com/7.x/avataaars/svg?seed='.urlencode($nama),
             'nomor_telepon' => $telepon,
             'tanggal_bergabung' => date('Y-m-d'),
             'sisa_cuti' => 12,
@@ -133,7 +142,7 @@ class AuthController extends Controller
 
         if ($status === 'REJECTED' || $status === 'INACTIVE') {
             return response()->json([
-                'message' => 'Pendaftaran atau akses akun Anda dinonaktifkan: ' . ($user->alasan_penolakan ?: 'Tidak memenuhi persyaratan.'),
+                'message' => 'Pendaftaran atau akses akun Anda dinonaktifkan: '.($user->alasan_penolakan ?: 'Tidak memenuhi persyaratan.'),
                 'status' => $status,
             ], 403);
         }
@@ -230,10 +239,11 @@ class AuthController extends Controller
                 return response()->json(['message' => 'Pengguna target tidak ditemukan.'], 404);
             }
 
-            // Admin biasa tidak boleh memodifikasi akun Super Admin
-            if ($authRole !== 'SUPER_ADMIN' && ($candidate->id === 'usr_super_admin' || strtoupper((string) $candidate->peran) === 'SUPER_ADMIN')) {
+            // Admin biasa tidak boleh memodifikasi akun Super Admin maupun Admin lain
+            $candidateRole = strtoupper((string) $candidate->peran);
+            if ($authRole !== 'SUPER_ADMIN' && ($candidate->id === 'usr_super_admin' || in_array($candidateRole, ['SUPER_ADMIN', 'ADMIN'], true))) {
                 return response()->json([
-                    'message' => 'Operasi ditolak: Akun Super Administrator tidak dapat dimodifikasi oleh Admin.',
+                    'message' => 'Operasi ditolak: Akun Admin dan Super Administrator hanya dapat diubah oleh Super Admin.',
                 ], 403);
             }
 
@@ -291,8 +301,28 @@ class AuthController extends Controller
             'profil_lengkap' => (bool) $lengkap,
         ];
 
+        $isEditingSelf = $user->id === $authUser->id;
+        $isEmailChange = ! empty($email) && trim(strtolower((string) $email)) !== trim(strtolower((string) $user->email));
+        $isPasswordChange = $request->has('password') && ! empty($request->password);
+
+        // Kata sandi pengguna lain hanya boleh diganti lewat endpoint reset password Admin
+        if ($isPasswordChange && ! $isEditingSelf) {
+            return response()->json([
+                'message' => 'Gunakan fitur reset password untuk mengganti kata sandi pengguna lain.',
+            ], 422);
+        }
+
+        // Mengganti email/kata sandi sendiri wajib konfirmasi kata sandi saat ini (cegah pengambilalihan via token curian)
+        if ($isEditingSelf && ($isEmailChange || $isPasswordChange)
+            && ! Hash::check((string) $request->input('current_password', ''), (string) $user->password)
+        ) {
+            return response()->json([
+                'message' => 'Kata sandi saat ini salah atau belum diisi. Wajib diisi untuk mengganti email atau kata sandi.',
+            ], 422);
+        }
+
         // Validasi dan update email jika diubah
-        if (! empty($email) && trim(strtolower((string) $email)) !== trim(strtolower((string) $user->email))) {
+        if ($isEmailChange) {
             if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 return response()->json(['message' => 'Format alamat email tidak valid.'], 422);
             }
@@ -319,7 +349,7 @@ class AuthController extends Controller
 
         // Update kata sandi baru jika dikirim
         $passwordChanged = false;
-        if ($request->has('password') && ! empty($request->password)) {
+        if ($isPasswordChange) {
             $rawPass = (string) $request->password;
             if (strlen($rawPass) < 6) {
                 return response()->json(['message' => 'Password minimal terdiri dari 6 karakter.'], 422);
@@ -349,74 +379,111 @@ class AuthController extends Controller
         return response()->json($responsePayload);
     }
 
-    public function forgotPassword(Request $request)
+    /**
+     * Langkah 1 reset kata sandi mandiri: kirim kode verifikasi 6 digit ke email akun.
+     * Respons selalu generik agar keberadaan akun tidak dapat dienumerasi.
+     */
+    public function requestPasswordResetCode(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'email' => 'required|string|max:255',
-            'nama' => 'nullable|string|max:255',
-            'name' => 'nullable|string|max:255',
+            'email' => 'required|email:rfc|max:255',
+        ]);
+
+        $email = strtolower(trim((string) $validated['email']));
+        $genericResponse = response()->json([
+            'message' => 'Jika email terdaftar, kode verifikasi telah dikirim. Periksa kotak masuk atau folder spam Anda.',
+        ]);
+
+        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+        if (! $user) {
+            return $genericResponse;
+        }
+
+        $existingReset = DB::table('reset_kata_sandi')->where('email', $email)->first();
+        $isWithinCooldown = $existingReset
+            && Carbon::parse($existingReset->updated_at)->gt(now()->subSeconds(self::RESET_CODE_RESEND_COOLDOWN_SECONDS));
+        if ($isWithinCooldown) {
+            return $genericResponse;
+        }
+
+        $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+
+        DB::table('reset_kata_sandi')->updateOrInsert(
+            ['email' => $email],
+            [
+                'kode_hash' => Hash::make($code),
+                'percobaan' => 0,
+                'kedaluwarsa_pada' => now()->addMinutes(self::RESET_CODE_TTL_MINUTES),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]
+        );
+
+        try {
+            $safeNama = e($user->nama);
+            $ttl = self::RESET_CODE_TTL_MINUTES;
+            app(EmailController::class)->dispatchEmail([
+                'to' => $user->email,
+                'subject' => 'Kode Verifikasi Reset Kata Sandi in-Time',
+                'html' => "<div style='font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:580px;margin:auto;padding:24px;background:#f8fafc;'>"
+                    ."<div style='background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px 28px;'>"
+                    ."<p style='font-size:14px;color:#1e293b;'>Halo <strong>{$safeNama}</strong>,</p>"
+                    ."<p style='font-size:14px;color:#334155;'>Gunakan kode berikut untuk mereset kata sandi akun in-Time Anda:</p>"
+                    ."<p style='font-size:28px;font-weight:800;letter-spacing:8px;color:#1E3A8A;text-align:center;margin:20px 0;'>{$code}</p>"
+                    ."<p style='font-size:13px;color:#64748b;'>Kode berlaku {$ttl} menit. Jika Anda tidak meminta reset kata sandi, abaikan email ini.</p>"
+                    .'</div>'
+                    .'</div>',
+                'text' => "Halo {$user->nama},\n\nKode verifikasi reset kata sandi in-Time Anda: {$code}\nKode berlaku {$ttl} menit. Abaikan email ini jika Anda tidak memintanya.",
+            ]);
+        } catch (\Throwable $mailErr) {
+            Log::warning('[AuthController] Gagal mengirim kode reset kata sandi: '.$mailErr->getMessage());
+        }
+
+        return $genericResponse;
+    }
+
+    /**
+     * Langkah 2 reset kata sandi mandiri: verifikasi kode dari email lalu simpan kata sandi baru.
+     */
+    public function forgotPassword(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => 'required|email:rfc|max:255',
+            'code' => 'required|string|digits:6',
             'password' => 'required|string|min:6|max:255',
         ]);
 
-        $inputName = trim((string) ($validated['nama'] ?? $validated['name'] ?? ''));
-        if (empty($inputName)) {
-            return response()->json([
-                'message' => 'Nama lengkap wajib diisi untuk verifikasi akun.',
-            ], 422);
+        $email = strtolower(trim((string) $validated['email']));
+        $invalidCodeResponse = response()->json([
+            'message' => 'Kode verifikasi tidak valid atau sudah kedaluwarsa.',
+        ], 422);
+
+        $resetEntry = DB::table('reset_kata_sandi')->where('email', $email)->first();
+        if (! $resetEntry) {
+            return $invalidCodeResponse;
         }
 
-        $email = trim(strtolower((string) $validated['email']));
+        $isExpired = Carbon::parse($resetEntry->kedaluwarsa_pada)->isPast();
+        $isAttemptLimitReached = (int) $resetEntry->percobaan >= self::RESET_CODE_MAX_ATTEMPTS;
+        if ($isExpired || $isAttemptLimitReached) {
+            DB::table('reset_kata_sandi')->where('email', $email)->delete();
 
-        // Cari pengguna berdasarkan email (case-insensitive) atau ID
-        $user = User::whereRaw('LOWER(email) = ?', [$email])
-            ->orWhere('id', trim((string) $validated['email']))
-            ->first();
+            return $invalidCodeResponse;
+        }
 
+        if (! Hash::check((string) $validated['code'], (string) $resetEntry->kode_hash)) {
+            DB::table('reset_kata_sandi')->where('email', $email)->increment('percobaan');
+
+            return $invalidCodeResponse;
+        }
+
+        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+        DB::table('reset_kata_sandi')->where('email', $email)->delete();
         if (! $user) {
-            return response()->json([
-                'message' => 'Email atau nama lengkap tidak cocok dengan data akun terdaftar.',
-            ], 404);
+            return $invalidCodeResponse;
         }
 
-        // Verifikasi kesesuaian nama lengkap (fleksibel: exact, tanpa spasi, substring, atau per-kata)
-        $cleanInputName = preg_replace('/\s+/', ' ', strtolower($inputName));
-        $cleanDbName = preg_replace('/\s+/', ' ', strtolower(trim((string) ($user->nama ?: $user->name ?: ''))));
-
-        $nameMatches = false;
-        if ($cleanDbName === $cleanInputName) {
-            $nameMatches = true;
-        } elseif (str_replace(' ', '', $cleanDbName) === str_replace(' ', '', $cleanInputName)) {
-            $nameMatches = true;
-        } elseif (str_contains($cleanDbName, $cleanInputName) || str_contains($cleanInputName, $cleanDbName)) {
-            $nameMatches = true;
-        } else {
-            $inputWords = array_filter(explode(' ', $cleanInputName));
-            $dbWords = array_filter(explode(' ', $cleanDbName));
-            if (! empty(array_intersect($inputWords, $dbWords))) {
-                $nameMatches = true;
-            }
-        }
-
-        if (! $nameMatches) {
-            return response()->json([
-                'message' => 'Email atau nama lengkap tidak cocok dengan data akun terdaftar.',
-            ], 404);
-        }
-
-        // Perbarui kata sandi dengan hash baru
-        $cleanPassword = trim((string) $validated['password']);
-        $newHash = Hash::make($cleanPassword);
-
-        $user->password = $newHash;
-        $user->save();
-
-        // Pastikan ter-update langsung ke tabel MySQL pengguna
-        DB::table('pengguna')->where('id', $user->id)->update([
-            'password' => $newHash,
-            'updated_at' => now(),
-        ]);
-
-        // Cabut seluruh token sesi aktif pengguna agar aman
+        $user->update(['password' => Hash::make(trim((string) $validated['password']))]);
         $user->tokens()->delete();
 
         return response()->json([
@@ -435,6 +502,14 @@ class AuthController extends Controller
 
         $actor = $request->user();
         $actorRole = strtoupper((string) ($actor->peran ?? ''));
+        $isActiveAdmin = in_array($actorRole, ['SUPER_ADMIN', 'ADMIN'], true)
+            && strtoupper((string) $actor->status) === 'ACTIVE';
+
+        if (! $isActiveAdmin) {
+            return response()->json([
+                'message' => 'Hanya Admin atau Super Admin aktif yang berhak mereset kata sandi pengguna.',
+            ], 403);
+        }
 
         $targetId = (string) ($id ?: $request->input('user_id') ?: $request->input('id') ?: '');
         $targetEmail = (string) ($request->input('email') ?: '');
@@ -606,27 +681,27 @@ class AuthController extends Controller
                 'to' => $user->email,
                 'subject' => "Akun Terverifikasi: Selamat Datang di in-Time, {$user->nama}!",
                 'html' => "<div style='font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:580px;margin:auto;padding:24px;background:#f8fafc;'>"
-                    . "<div style='background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;box-shadow:0 4px 6px -1px rgba(0,0,0,0.05);'>"
-                    . "<div style='background:#1E3A8A;padding:20px 28px;color:#ffffff;'>"
-                    . "<h2 style='margin:0;font-size:18px;'>Pendaftaran Akun Telah Disetujui</h2>"
-                    . "</div>"
-                    . "<div style='padding:24px 28px;'>"
-                    . "<p style='font-size:14px;color:#1e293b;line-height:1.6;'>Halo <strong>{$safeNama}</strong>,</p>"
-                    . "<p style='font-size:14px;color:#334155;line-height:1.6;'>Pendaftaran akun Anda pada platform in-Time telah resmi disetujui. Akun Anda saat ini sudah aktif dan dapat langsung digunakan untuk presensi dan manajemen tugas.</p>"
-                    . "<table style='width:100%;border-collapse:collapse;margin:20px 0;'>"
-                    . "<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:10px 0;font-weight:600;color:#475569;width:35%;font-size:13px;'>Nama Pengguna:</td><td style='padding:10px 0;color:#0f172a;font-size:13px;'>{$safeNama}</td></tr>"
-                    . "<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:10px 0;font-weight:600;color:#475569;font-size:13px;'>Email Terdaftar:</td><td style='padding:10px 0;color:#0f172a;font-size:13px;'>{$safeEmail}</td></tr>"
-                    . "<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:10px 0;font-weight:600;color:#475569;font-size:13px;'>Peran Akun:</td><td style='padding:10px 0;color:#0f172a;font-size:13px;'>{$safeRoleLabel}</td></tr>"
-                    . "<tr><td style='padding:10px 0;font-weight:600;color:#475569;font-size:13px;'>Status Akun:</td><td style='padding:10px 0;color:#16a34a;font-weight:bold;font-size:13px;'>Aktif (Terverifikasi)</td></tr>"
-                    . "</table>"
-                    . $portalCtaHtml
-                    . "</div>"
-                    . "</div>"
-                    . "</div>",
-                'text' => "Halo {$user->nama},\n\nAkun in-Time Anda telah resmi disetujui dan aktif.\nEmail: {$user->email}\nPeran: {$roleLabel}\nStatus: Aktif" . ($appUrl !== '' ? "\n\nSilakan login ke {$appUrl}" : ''),
+                    ."<div style='background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;box-shadow:0 4px 6px -1px rgba(0,0,0,0.05);'>"
+                    ."<div style='background:#1E3A8A;padding:20px 28px;color:#ffffff;'>"
+                    ."<h2 style='margin:0;font-size:18px;'>Pendaftaran Akun Telah Disetujui</h2>"
+                    .'</div>'
+                    ."<div style='padding:24px 28px;'>"
+                    ."<p style='font-size:14px;color:#1e293b;line-height:1.6;'>Halo <strong>{$safeNama}</strong>,</p>"
+                    ."<p style='font-size:14px;color:#334155;line-height:1.6;'>Pendaftaran akun Anda pada platform in-Time telah resmi disetujui. Akun Anda saat ini sudah aktif dan dapat langsung digunakan untuk presensi dan manajemen tugas.</p>"
+                    ."<table style='width:100%;border-collapse:collapse;margin:20px 0;'>"
+                    ."<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:10px 0;font-weight:600;color:#475569;width:35%;font-size:13px;'>Nama Pengguna:</td><td style='padding:10px 0;color:#0f172a;font-size:13px;'>{$safeNama}</td></tr>"
+                    ."<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:10px 0;font-weight:600;color:#475569;font-size:13px;'>Email Terdaftar:</td><td style='padding:10px 0;color:#0f172a;font-size:13px;'>{$safeEmail}</td></tr>"
+                    ."<tr style='border-bottom:1px solid #f1f5f9;'><td style='padding:10px 0;font-weight:600;color:#475569;font-size:13px;'>Peran Akun:</td><td style='padding:10px 0;color:#0f172a;font-size:13px;'>{$safeRoleLabel}</td></tr>"
+                    ."<tr><td style='padding:10px 0;font-weight:600;color:#475569;font-size:13px;'>Status Akun:</td><td style='padding:10px 0;color:#16a34a;font-weight:bold;font-size:13px;'>Aktif (Terverifikasi)</td></tr>"
+                    .'</table>'
+                    .$portalCtaHtml
+                    .'</div>'
+                    .'</div>'
+                    .'</div>',
+                'text' => "Halo {$user->nama},\n\nAkun in-Time Anda telah resmi disetujui dan aktif.\nEmail: {$user->email}\nPeran: {$roleLabel}\nStatus: Aktif".($appUrl !== '' ? "\n\nSilakan login ke {$appUrl}" : ''),
             ]);
         } catch (\Throwable $mailErr) {
-            Log::warning('[AuthController] Gagal auto-send email persetujuan: ' . $mailErr->getMessage());
+            Log::warning('[AuthController] Gagal auto-send email persetujuan: '.$mailErr->getMessage());
         }
 
         return response()->json([
@@ -824,7 +899,8 @@ class AuthController extends Controller
             ], 200);
         } catch (\Throwable $e) {
             DB::rollBack();
-            Log::error('[AuthController::deleteUser] ' . $e->getMessage());
+            Log::error('[AuthController::deleteUser] '.$e->getMessage());
+
             return response()->json([
                 'message' => 'Gagal menghapus karyawan.',
             ], 500);

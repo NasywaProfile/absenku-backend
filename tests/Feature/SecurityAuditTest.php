@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\EmailController;
-use App\Models\AttendanceRecord;
 use App\Models\ChatMessage;
 use App\Models\ChatTopic;
 use App\Models\KanbanTask;
@@ -27,9 +26,13 @@ class SecurityAuditTest extends TestCase
     use RefreshDatabase;
 
     private User $superAdmin;
+
     private User $admin;
+
     private User $employee;
+
     private User $otherEmployee;
+
     private User $pendingUser;
 
     protected function setUp(): void
@@ -384,10 +387,11 @@ class SecurityAuditTest extends TestCase
             'jumlah_hari' => -50,
             'alasan' => 'Izin dua hari',
         ])->assertStatus(201);
-        $this->assertSame(2, $leaveRes->json('leave.jumlah_hari'));
+        // 20 Nov 2026 (Jumat) - 21 Nov 2026 (Sabtu): hanya 1 hari kerja yang dihitung
+        $this->assertSame(1, $leaveRes->json('leave.jumlah_hari'));
         $leaveId = $leaveRes->json('leave.id');
 
-        // Admin biasa tidak boleh meng-approve izinnya sendiri, tetapi boleh meng-approve izin karyawan (1x saja)
+        // Admin boleh meng-approve izinnya sendiri (kebijakan sejak commit f962ce8) dan izin karyawan (1x saja)
         $this->employee->update(['sisa_cuti' => 12]);
         Sanctum::actingAs($this->admin);
         $ownLeave = LeaveRequest::create([
@@ -401,12 +405,12 @@ class SecurityAuditTest extends TestCase
             'alasan' => 'Cuti admin',
             'status_pengajuan' => 'PENDING',
         ]);
-        $this->postJson("/api/leaves/{$ownLeave->id}/approve")->assertStatus(403);
+        $this->postJson("/api/leaves/{$ownLeave->id}/approve")->assertStatus(200);
         $this->postJson("/api/leaves/{$leaveId}/approve")->assertStatus(200);
-        $this->assertSame(10, $this->employee->fresh()->sisa_cuti);
+        $this->assertSame(11, $this->employee->fresh()->sisa_cuti);
         // Approve ulang wajib ditolak (409) agar sisa_cuti tidak terpotong dua kali
         $this->postJson("/api/leaves/{$leaveId}/approve")->assertStatus(409);
-        $this->assertSame(10, $this->employee->fresh()->sisa_cuti);
+        $this->assertSame(11, $this->employee->fresh()->sisa_cuti);
 
         // Karyawan tidak boleh menghapus izin yang sudah APPROVED
         Sanctum::actingAs($this->employee);
@@ -551,6 +555,7 @@ class SecurityAuditTest extends TestCase
         $updateRes = $this->withToken($oldBearer)->postJson('/api/profile', [
             'nama' => 'Budi Santoso',
             'password' => 'NewSecretEmp#2026',
+            'current_password' => 'SecretEmp123!',
         ])->assertStatus(200);
         $newBearer = $updateRes->json('token');
         $this->assertNotEmpty($newBearer);
@@ -702,30 +707,9 @@ class SecurityAuditTest extends TestCase
         ])->assertStatus(200);
     }
 
-    public function test_forgot_password_self_service_and_admin_reset_password(): void
+    public function test_admin_reset_password_rules(): void
     {
-        // 1. Reset mandiri gagal jika nama tidak cocok
-        $this->postJson('/api/forgot-password', [
-            'email' => $this->employee->email,
-            'nama' => 'Nama Yang Salah',
-            'password' => 'PasswordBaru123',
-        ])->assertStatus(404);
-
-        // 2. Reset mandiri sukses jika email dan nama cocok persis (case-insensitive)
-        $this->postJson('/api/forgot-password', [
-            'email' => strtolower($this->employee->email),
-            'nama' => $this->employee->nama,
-            'password' => 'PasswordBaru123',
-        ])->assertStatus(200);
-
-        // Login dengan password baru wajib sukses
-        $loginRes = $this->postJson('/api/login', [
-            'email' => $this->employee->email,
-            'password' => 'PasswordBaru123',
-        ])->assertStatus(200);
-        $this->assertNotEmpty($loginRes->json('token'));
-
-        // 3. Admin mereset password karyawan target
+        // 1. Admin mereset password karyawan target
         Sanctum::actingAs($this->admin);
         $this->postJson("/api/users/{$this->employee->id}/reset-password", [
             'password' => 'PasswordDariAdmin456',
@@ -738,7 +722,7 @@ class SecurityAuditTest extends TestCase
         ])->assertStatus(200);
         $this->assertNotEmpty($adminResetLogin->json('token'));
 
-        // 4. Admin biasa dilarang mereset password Super Admin
+        // 2. Admin biasa dilarang mereset password Super Admin
         $this->postJson("/api/users/{$this->superAdmin->id}/reset-password", [
             'password' => 'HackerSuperAdmin123',
         ])->assertStatus(403);

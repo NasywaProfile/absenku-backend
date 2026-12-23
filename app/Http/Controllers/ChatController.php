@@ -7,6 +7,7 @@ use App\Models\ChatTopic;
 use App\Models\User;
 use App\Support\InputSanitizer;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
@@ -15,10 +16,12 @@ class ChatController extends Controller
     public function getTopics(Request $request)
     {
         $user = $request->user();
+        $isAdmin = $this->isAdmin($user);
         $topics = ChatTopic::with('messages')
             ->orderBy('created_at', 'desc')
             ->get()
-            ->filter(fn (ChatTopic $topic) => ! $this->isHiddenForUser($topic, $user))
+            ->filter(fn (ChatTopic $topic) => ! $this->isHiddenForUser($topic, $user)
+                && ($isAdmin || $this->isUserParticipantOfTopic($topic, $user)))
             ->values();
 
         return response()->json($topics);
@@ -30,7 +33,7 @@ class ChatController extends Controller
         $role = strtoupper((string) ($user->peran ?? ''));
         $isAdmin = in_array($role, ['SUPER_ADMIN', 'ADMIN'], true);
 
-        $id = trim((string) $request->input('id', 'tpc_' . time() . '_' . Str::random(6)));
+        $id = trim((string) $request->input('id', 'tpc_'.time().'_'.Str::random(6)));
         if ($id === '' || strlen($id) > 50 || ! preg_match('/^[a-zA-Z0-9._:-]+$/', $id)) {
             return response()->json(['message' => 'Format ID topik diskusi tidak valid.'], 422);
         }
@@ -228,6 +231,7 @@ class ChatController extends Controller
             if (is_array($decoded)) {
                 return array_values($decoded);
             }
+
             return array_values(array_filter(array_map('trim', explode(',', $raw))));
         }
 
@@ -235,7 +239,7 @@ class ChatController extends Controller
     }
 
     /**
-     * @param array<int, mixed> $tags
+     * @param  array<int, mixed>  $tags
      * @return list<string>
      */
     protected function resolveUserIdsMatchingTags(array $tags): array
@@ -264,6 +268,9 @@ class ChatController extends Controller
     }
 
     /**
+     * Identitas yang sah untuk mencocokkan tag peserta. Nama sengaja tidak dipakai karena bisa
+     * diganti sendiri oleh pengguna untuk menyamar sebagai peserta topik lain.
+     *
      * @return list<string>
      */
     protected function userIdentifiers(User $user): array
@@ -271,8 +278,12 @@ class ChatController extends Controller
         return array_values(array_unique(array_filter([
             strtolower(trim((string) $user->id)),
             strtolower(trim((string) $user->email)),
-            strtolower(trim((string) $user->nama)),
         ])));
+    }
+
+    protected function isAdmin(User $user): bool
+    {
+        return in_array(strtoupper((string) ($user->peran ?? '')), ['SUPER_ADMIN', 'ADMIN'], true);
     }
 
     protected function isHiddenForUser(ChatTopic $topic, User $user): bool
@@ -339,7 +350,21 @@ class ChatController extends Controller
 
     public function getMessages(Request $request)
     {
+        $user = $request->user();
         $query = ChatMessage::query();
+
+        // Pesan di dalam topik hanya untuk peserta topik; pesan kanal umum (tanpa topik) tetap terbuka
+        if (! $this->isAdmin($user)) {
+            $visibleTopicIds = ChatTopic::query()->get()
+                ->filter(fn (ChatTopic $topic) => $this->isUserParticipantOfTopic($topic, $user))
+                ->pluck('id')
+                ->all();
+            $query->where(function ($visibleQuery) use ($visibleTopicIds) {
+                $visibleQuery->whereNull('topik_id')
+                    ->orWhere('topik_id', '')
+                    ->orWhereIn('topik_id', $visibleTopicIds);
+            });
+        }
 
         if ($request->has('topic_id') || $request->has('topik_id')) {
             $targetTopicId = $request->input('topik_id', $request->input('topic_id'));
@@ -378,7 +403,7 @@ class ChatController extends Controller
             return response()->json(['message' => 'Lampiran pesan mengandung skema URL/tipe tidak diizinkan.'], 422);
         }
 
-        $msgId = trim((string) $request->input('id', 'msg_' . time() . '_' . Str::random(6)));
+        $msgId = trim((string) $request->input('id', 'msg_'.time().'_'.Str::random(6)));
         if ($msgId === '' || strlen($msgId) > 50 || ! preg_match('/^[a-zA-Z0-9._:-]+$/', $msgId)) {
             return response()->json(['message' => 'Format ID pesan tidak valid.'], 422);
         }
@@ -394,9 +419,14 @@ class ChatController extends Controller
 
             // Pastikan topik_id ada di database agar tidak gagal foreign key
             if ($topikId) {
-                $topicExists = \App\Models\ChatTopic::where('id', $topikId)->exists();
-                if (! $topicExists) {
-                    \App\Models\ChatTopic::create([
+                $existingTopic = ChatTopic::find($topikId);
+                if ($existingTopic && ! $isAdmin && ! $this->isUserParticipantOfTopic($existingTopic, $user)) {
+                    return response()->json([
+                        'message' => 'Anda bukan peserta topik diskusi ini.',
+                    ], 403);
+                }
+                if (! $existingTopic) {
+                    ChatTopic::create([
                         'id' => $topikId,
                         'judul_topik' => 'Topik Obrolan',
                         'dibuat_oleh_id' => $penggunaId,
@@ -427,7 +457,8 @@ class ChatController extends Controller
                 'chat_message' => $message,
             ], 200);
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::error('[ChatController::sendMessage] ' . $e->getMessage());
+            Log::error('[ChatController::sendMessage] '.$e->getMessage());
+
             return response()->json([
                 'message' => 'Gagal menyimpan pesan diskusi.',
             ], 500);
