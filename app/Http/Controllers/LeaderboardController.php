@@ -104,7 +104,7 @@ class LeaderboardController extends Controller
             : $now;
 
         $actor = $request->user();
-        $points = strtoupper((string) $actor->peran) === 'EMPLOYEE'
+        $points = in_array(strtoupper((string) $actor->peran), ['EMPLOYEE', 'ADMIN'], true)
             ? $this->leaderboardService->recentPointsFor($actor, $since)
             : [];
 
@@ -127,8 +127,8 @@ class LeaderboardController extends Controller
         ]);
 
         $targetUser = User::query()->find($validated['user_id']);
-        if (! $targetUser || strtoupper((string) $targetUser->peran) !== 'EMPLOYEE') {
-            return response()->json(['message' => 'Koreksi poin hanya berlaku untuk karyawan.'], 422);
+        if (! $targetUser || ! in_array(strtoupper((string) $targetUser->peran), ['EMPLOYEE', 'ADMIN'], true)) {
+            return response()->json(['message' => 'Koreksi poin hanya berlaku untuk karyawan dan admin.'], 422);
         }
 
         $actor = $request->user();

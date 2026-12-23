@@ -77,7 +77,6 @@ Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function (
         Route::post('/leaves/{id}/reject', [LeaveController::class, 'reject']);
 
         Route::post('/kanban-tasks', [TaskController::class, 'storeKanbanTask']);
-        Route::delete('/kanban-tasks/{id}', [TaskController::class, 'deleteKanbanTask']);
 
         Route::post('/leaderboard/adjustments', [LeaderboardController::class, 'storeAdjustment']);
     });
@@ -101,8 +100,10 @@ Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function (
     // Logbook Harian & Tugas Proyek (Kanban)
     Route::get('/daily-logs', [TaskController::class, 'getDailyLogs']);
     Route::post('/daily-logs', [TaskController::class, 'saveDailyLog']);
+    Route::delete('/daily-logs', [TaskController::class, 'deleteDailyLog']);
     Route::get('/kanban-tasks', [TaskController::class, 'getKanbanTasks']);
     Route::match(['put', 'post'], '/kanban-tasks/{id}', [TaskController::class, 'updateKanbanTask']);
+    Route::delete('/kanban-tasks/{id}', [TaskController::class, 'deleteKanbanTask']);
 
     // Ruang Diskusi & Obrolan Tim
     Route::get('/chat/topics', [ChatController::class, 'getTopics']);

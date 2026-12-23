@@ -117,6 +117,7 @@ class AttendanceController extends Controller
             $targetUser = $user;
         }
 
+        $hasCatatanKey = $request->exists('catatan') || $request->exists('notes');
         $catatan = $request->input('catatan', $request->input('notes'));
         if ($catatan !== null) {
             $catatan = mb_substr(trim((string) $catatan), 0, 1000);
@@ -126,14 +127,14 @@ class AttendanceController extends Controller
             return $this->storeAdminEditedAttendance($request, $targetUser, $catatan);
         }
 
-        return $this->storeSelfClockIn($request, $targetUser, $catatan);
+        return $this->storeSelfClockIn($request, $targetUser, $catatan, $hasCatatanKey);
     }
 
     /**
      * Presensi masuk mandiri karyawan: seluruh perhitungan jarak GPS, status geofence,
      * jam masuk WIB, dan status keterlambatan dihitung ulang secara otoritatif di server.
      */
-    private function storeSelfClockIn(Request $request, User $targetUser, ?string $catatan)
+    private function storeSelfClockIn(Request $request, User $targetUser, ?string $catatan, bool $hasCatatanKey = false)
     {
         $nowWib = Carbon::now('Asia/Jakarta');
         $today = $nowWib->toDateString();
@@ -148,8 +149,8 @@ class AttendanceController extends Controller
                 ->where('tanggal', (string) $requestedDate)
                 ->first();
 
-            if ($existingOnDate && $catatan !== null) {
-                $existingOnDate->update(['catatan' => $catatan !== '' ? $catatan : null]);
+            if ($existingOnDate && ($hasCatatanKey || $catatan !== null)) {
+                $existingOnDate->update(['catatan' => ($catatan !== null && $catatan !== '') ? $catatan : null]);
 
                 return response()->json([
                     'message' => 'Alasan / catatan presensi berhasil disimpan.',
@@ -185,10 +186,10 @@ class AttendanceController extends Controller
             ->first();
 
         if ($existingToday) {
-            // Jika pengguna mengirim atau memperbarui catatan / alasan keterlambatan
-            if ($catatan !== null) {
+            // Jika pengguna mengirim, memperbarui, atau menghapus catatan / alasan keterlambatan
+            if ($hasCatatanKey || $catatan !== null) {
                 $existingToday->update([
-                    'catatan' => $catatan !== '' ? $catatan : null,
+                    'catatan' => ($catatan !== null && $catatan !== '') ? $catatan : null,
                 ]);
 
                 return response()->json([

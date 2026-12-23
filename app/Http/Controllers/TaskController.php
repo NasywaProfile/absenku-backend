@@ -69,6 +69,25 @@ class TaskController extends Controller
         ]);
     }
 
+    public function deleteDailyLog(Request $request)
+    {
+        $user = $request->user();
+        $tanggal = (string) $request->input('tanggal', $request->input('date', ''));
+        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal)) {
+            return response()->json(['message' => 'Format tanggal logbook harus YYYY-MM-DD.'], 422);
+        }
+
+        $deleted = DailyTaskLog::query()
+            ->where('pengguna_id', $user->id)
+            ->whereDate('tanggal', $tanggal)
+            ->delete();
+
+        return response()->json([
+            'message' => 'Catatan logbook harian berhasil dihapus.',
+            'deleted' => $deleted,
+        ]);
+    }
+
     /**
      * Menormalisasi input tenggat waktu menjadi format Y-m-d atau null agar aman di strict MySQL DATE.
      */
@@ -361,16 +380,41 @@ class TaskController extends Controller
     public function deleteKanbanTask(Request $request, $id)
     {
         $user = $request->user();
-        $role = strtoupper((string) ($user->peran ?? ''));
-        if (! $user || ! in_array($role, ['SUPER_ADMIN', 'ADMIN'], true)) {
-            return response()->json([
-                'message' => 'Unauthorized. Hanya Admin atau Super Admin yang dapat menghapus tugas proyek.',
-            ], 403);
+        if (! $user) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
         }
 
+        $role = strtoupper((string) ($user->peran ?? ''));
+        $isAdmin = in_array($role, ['SUPER_ADMIN', 'ADMIN'], true);
+
         $task = KanbanTask::find($id);
-        if ($task) {
-            $task->delete();
+        if (! $task) {
+            return response()->json([
+                'message' => 'Tugas proyek berhasil dihapus.',
+            ], 200);
+        }
+
+        if (! $isAdmin) {
+            $status = strtoupper((string) ($task->status_tugas ?? ''));
+            $isAssignedToUser = (string) ($task->ditugaskan_ke ?? '') === (string) $user->id;
+            if (! $isAssignedToUser && is_array($task->daftar_anggota)) {
+                foreach ($task->daftar_anggota as $member) {
+                    if (is_array($member) && (string) ($member['id'] ?? '') === (string) $user->id) {
+                        $isAssignedToUser = true;
+                        break;
+                    }
+                }
+            }
+
+            if (! $isAssignedToUser || $status !== 'REVIEWED') {
+                return response()->json([
+                    'message' => 'Hanya tugas milik Anda yang sudah selesai yang dapat dihapus.',
+                ], 403);
+            }
+        }
+
+        $task->delete();
+        if ($isAdmin) {
             $this->leaderboardService->removeTaskPoints((string) $task->id);
         }
 

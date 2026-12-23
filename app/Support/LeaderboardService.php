@@ -16,7 +16,7 @@ use Illuminate\Support\Collection;
  *
  * Semua angka poin ada di konstanta berikut:
  * - Hadir tepat waktu +5 (hari kerja Senin-Jumat); terlambat atau di luar jangkauan 0.
- * - Mengisi logbook di hari kerja, pada hari itu juga, minimal 2 kata: +2 (maks. 1x/hari).
+ * - Mengisi logbook di hari kerja, pada hari itu juga, minimal 3 huruf: +2 (maks. 1x/hari).
  * - Tugas di-ACC Admin sesuai prioritas (LOW 10, MEDIUM 15, HIGH 25, URGENT 35).
  * - Tugas diserahkan sebelum/pada tenggat +5; terlambat 0.
  * - Tugas di-ACC tanpa revisi +10 (sekali per tugas).
@@ -32,7 +32,7 @@ class LeaderboardService
 
     public const POINTS_DAILY_LOG = 2;
 
-    public const MIN_LOG_WORDS = 2;
+    public const MIN_LOG_LETTERS = 3;
 
     /** @var array<string, int> */
     public const TASK_PRIORITY_POINTS = [
@@ -202,12 +202,12 @@ class LeaderboardService
 
         DailyTaskLog::query()
             ->where('pengguna_id', $userId)
-            ->where('created_at', '>', $sinceLocal)
+            ->where('updated_at', '>', $sinceLocal)
             ->get()
             ->each(function (DailyTaskLog $log) use (&$recent): void {
                 $date = CarbonImmutable::parse(substr((string) $log->getRawOriginal('tanggal'), 0, 10), self::TIMEZONE);
                 if (! $date->isWeekend() && $this->isLogPointEligible($log)) {
-                    $recent[] = $this->recentEntry('log_'.$log->id, self::POINTS_DAILY_LOG, 'Mengisi logbook harian', $log->created_at);
+                    $recent[] = $this->recentEntry('log_'.$log->id, self::POINTS_DAILY_LOG, 'Mengisi logbook harian', $log->updated_at ?? $log->created_at);
                 }
             });
 
@@ -252,7 +252,7 @@ class LeaderboardService
 
         $employeeIds = User::query()
             ->whereIn('id', $this->taskAssigneeIds($task))
-            ->where('peran', 'EMPLOYEE')
+            ->whereIn('peran', ['EMPLOYEE', 'ADMIN'])
             ->pluck('id')
             ->map(fn ($id): string => (string) $id)
             ->all();
@@ -373,7 +373,7 @@ class LeaderboardService
     public function participants(): Collection
     {
         return User::query()
-            ->where('peran', 'EMPLOYEE')
+            ->whereIn('peran', ['EMPLOYEE', 'ADMIN'])
             ->where('status', 'ACTIVE')
             ->orderBy('nama')
             ->get();
@@ -461,20 +461,20 @@ class LeaderboardService
     }
 
     /**
-     * Logbook hanya memberi poin bila diisi pada tanggal yang sama dan memuat minimal 2 kata.
+     * Logbook hanya memberi poin bila diisi pada tanggal yang sama dan memuat minimal 3 huruf.
      */
     private function isLogPointEligible(DailyTaskLog $log): bool
     {
         $date = substr((string) $log->getRawOriginal('tanggal'), 0, 10);
 
         return $log->created_at?->setTimezone(self::TIMEZONE)->toDateString() === $date
-            && $this->countLogWords($log) >= self::MIN_LOG_WORDS;
+            && $this->countLogLetters($log) >= self::MIN_LOG_LETTERS;
     }
 
     /**
-     * Jumlah kata isi logbook (catatan dan daftar tugas).
+     * Jumlah huruf isi logbook (catatan dan daftar tugas).
      */
-    private function countLogWords(DailyTaskLog $log): int
+    private function countLogLetters(DailyTaskLog $log): int
     {
         $texts = [(string) $log->catatan];
         $items = is_array($log->daftar_tugas) ? $log->daftar_tugas : [];
@@ -484,7 +484,7 @@ class LeaderboardService
             }
         });
 
-        return count(preg_split('/\s+/u', trim(implode(' ', $texts)), -1, PREG_SPLIT_NO_EMPTY) ?: []);
+        return (int) preg_match_all('/\p{L}/u', implode(' ', $texts));
     }
 
     /**

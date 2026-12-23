@@ -140,7 +140,9 @@ class DemoDataSeeder extends Seeder
             [3, 'BUSINESS_TRIP', $weekday($lastMonth->addDays(20)), $weekday($lastMonth->addDays(21)), 'APPROVED', 'Dinas ke kantor klien di Surabaya untuk kick-off kampanye.', null],
             [4, 'LEAVE', $weekday($lastMonth->addDays(24)), $weekday($lastMonth->addDays(24)), 'REJECTED', 'Keperluan pribadi.', 'Bertabrakan dengan deadline desain, mohon ajukan di tanggal lain.'],
             [0, 'WFH', $weekday($thisMonth->addDays(3)), $weekday($thisMonth->addDays(3)), 'APPROVED', 'Perbaikan bug produksi dari rumah.', null],
+            [1, 'LEAVE', $weekday($thisMonth->addDays(2)), $weekday($thisMonth->addDays(2)), 'APPROVED', 'Izin menghadiri acara keluarga di luar kota.', null],
             [1, 'BUSINESS_TRIP', $weekday($thisMonth->addDays(8)), $weekday($thisMonth->addDays(9)), 'APPROVED', 'Dinas workshop desain produk di Jakarta.', null],
+            [1, 'WFH', $weekday($thisMonth->addDays(14)), $weekday($thisMonth->addDays(15)), 'APPROVED', 'Mengerjakan eksplorasi desain sistem dari rumah.', null],
             [2, 'SICK', $weekday($thisMonth->addDays(10)), $weekday($thisMonth->addDays(10)), 'APPROVED', 'Sakit gigi, perlu tindakan dokter.', null],
             [3, 'LEAVE', $today->addDays(8), $today->addDays(9), 'PENDING', 'Cuti akhir tahun bersama keluarga.', null],
             [4, 'WFH', $today->addDays(3), $today->addDays(3), 'PENDING', 'Mengerjakan revisi desain dari rumah.', null],
@@ -298,22 +300,35 @@ class DemoDataSeeder extends Seeder
         $workday = fn (CarbonImmutable $date): CarbonImmutable => $date->isWeekend() ? $date->next('Monday') : $date;
 
         // [judul, prioritas, status, indeks petugas, tenggat, diserahkan, jumlah revisi]
+        // Tepat 5 tugas di tiap proses untuk Super Admin & Karyawan (Salsa index 1 ikut di semua tahap bersama rekan tim)
         $plans = [
-            ['Audit keamanan endpoint API', 'URGENT', 'REVIEWED', [0, 2], $workday($lastMonth->addDays(9)), $workday($lastMonth->addDays(8)), 0],
-            ['Redesain halaman profil karyawan', 'HIGH', 'REVIEWED', [1], $workday($lastMonth->addDays(14)), $workday($lastMonth->addDays(15)), 2],
-            ['Penyusunan kalender konten November', 'MEDIUM', 'REVIEWED', [3], $workday($lastMonth->addDays(18)), $workday($lastMonth->addDays(16)), 0],
-            ['Ikon dan ilustrasi kampanye akhir tahun', 'LOW', 'REVIEWED', [4], $workday($lastMonth->addDays(22)), $workday($lastMonth->addDays(22)), 1],
-            ['Optimasi query laporan presensi', 'HIGH', 'REVIEWED', [2], $workday($thisMonth->addDays(4)), $workday($thisMonth->addDays(3)), 0],
+            // === 5 PENUGASAN (TODO) ===
+            ['Desain halaman onboarding aplikasi', 'HIGH', 'TODO', [1], $today->addDays(5), null, 0],
+            ['Audit aksesibilitas warna tombol', 'URGENT', 'TODO', [1], $today->subDays(4), null, 0],
+            ['Migrasi database ke server baru', 'URGENT', 'TODO', [0, 1, 2], $today->addDays(10), null, 0],
+            ['Riset kompetitor aplikasi presensi', 'LOW', 'TODO', [1, 3], $today->addDays(12), null, 0],
+            ['Penyusunan SOP cuti & dinas luar', 'MEDIUM', 'TODO', [1, 4], $today->addDays(8), null, 0],
+
+            // === 5 DALAM PROSES (IN_PROGRESS — 2 sedang revisi belum kirim ulang, 1 terlambat, 2 normal) ===
+            ['Revisi banner promo akhir tahun', 'HIGH', 'IN_PROGRESS', [1], $today->addDays(2), null, 1],
+            ['Revisi tampilan kartu leaderboard mobile', 'MEDIUM', 'IN_PROGRESS', [1, 4], $today->addDays(3), null, 1],
+            ['Pembaruan panduan merek', 'MEDIUM', 'IN_PROGRESS', [1, 4], $today->subDays(5), null, 0],
+            ['Strategi konten media sosial Januari', 'MEDIUM', 'IN_PROGRESS', [1, 3], $today->addDays(6), null, 0],
+            ['Integrasi notifikasi email izin', 'HIGH', 'IN_PROGRESS', [1, 2], $today->addDays(5), null, 0],
+
+            // === 5 TINJAUAN TUGAS (DONE — 2 hasil kirim ulang revisi v2 + 3 pengumpulan pertama) ===
+            ['Perbaikan alur onboarding karyawan baru', 'MEDIUM', 'DONE', [1], $today->addDays(3), $today, 1],
+            ['Finalisasi aset ikon sidebar v2', 'MEDIUM', 'DONE', [1], $today->addDays(1), $today, 1],
+            ['Ekspor rekap presensi ke Excel', 'HIGH', 'DONE', [0, 1], $today->addDays(2), $today->subDay(), 0],
+            ['Prototipe interaktif menu pengajuan izin', 'MEDIUM', 'DONE', [1], $today->addDays(4), $today, 0],
+            ['Optimasi performa tabel riwayat presensi', 'URGENT', 'DONE', [1, 2], $today->addDays(1), $today, 0],
+
+            // === 5 SELESAI (REVIEWED — sudah di-ACC) ===
+            ['Audit keamanan endpoint API', 'URGENT', 'REVIEWED', [0, 1, 2], $workday($lastMonth->addDays(9)), $workday($lastMonth->addDays(8)), 0],
+            ['Redesain halaman profil karyawan', 'HIGH', 'REVIEWED', [1], $workday($lastMonth->addDays(14)), $workday($lastMonth->addDays(15)), 1],
+            ['Penyusunan kalender konten November', 'MEDIUM', 'REVIEWED', [1, 3], $workday($lastMonth->addDays(18)), $workday($lastMonth->addDays(16)), 0],
             ['Komponen leaderboard responsif', 'URGENT', 'REVIEWED', [0, 1], $workday($thisMonth->addDays(9)), $workday($thisMonth->addDays(9)), 1],
-            ['Dokumentasi API untuk tim mobile', 'LOW', 'REVIEWED', [2], $workday($thisMonth->addDays(11)), $workday($thisMonth->addDays(10)), 0],
-            ['Ekspor rekap presensi ke Excel', 'HIGH', 'DONE', [0], $today->addDays(2), $today->subDay(), 0],
-            ['Perbaikan alur onboarding karyawan baru', 'MEDIUM', 'REVISION', [1], $today->addDays(3), $today->subDays(2), 1],
-            ['Strategi konten media sosial Januari', 'MEDIUM', 'IN_PROGRESS', [3], $today->addDays(6), null, 0],
-            ['Integrasi notifikasi email izin', 'HIGH', 'IN_PROGRESS', [2], $today->addDays(5), null, 0],
-            ['Aset desain landing page', 'LOW', 'IN_PROGRESS', [4], $today->addDays(7), null, 0],
-            ['Migrasi database ke server baru', 'URGENT', 'TODO', [0, 2], $today->addDays(10), null, 0],
-            ['Riset kompetitor aplikasi presensi', 'LOW', 'TODO', [3], $today->addDays(12), null, 0],
-            ['Pembaruan panduan merek', 'MEDIUM', 'TODO', [1, 4], $today->subDays(1), null, 0],
+            ['Pembaruan tipografi kartu presensi', 'LOW', 'REVIEWED', [1], $today->subDays(3), $today->subDays(4), 0],
         ];
 
         foreach ($plans as $number => [$title, $priority, $status, $assigneeIndexes, $deadline, $submitted, $revisions]) {
@@ -321,6 +336,24 @@ class DemoDataSeeder extends Seeder
             $first = $assignees[0];
             $createdAt = ($submitted ?? $today)->subDays(10)->setTime(9, 0);
             $submittedAt = $submitted?->setTime(15, 30);
+
+            $slug = preg_replace('/[^a-z0-9]+/i', '_', mb_strtolower($title));
+            $slug = trim((string) $slug, '_');
+            $shortSlug = substr($slug, 0, 28);
+
+            // 1. Lampiran Pemberi Tugas (selalu ada di tahap Penugasan / TODO)
+            $attachments = [[
+                'id' => 'att_giver_'.($number + 1),
+                'name' => 'Brief_'.$shortSlug.'.pdf',
+                'type' => 'FILE',
+                'url' => 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf',
+                'fileType' => 'application/pdf',
+                'fileSize' => '1.1 MB',
+                'uploadedBy' => self::ADMIN_ID,
+                'uploadedByName' => 'Super Admin',
+                'uploadedAt' => $createdAt->format('Y-m-d H:i'),
+                'stage' => 'TODO',
+            ]];
 
             $activities = [[
                 'id' => 'demo_act_'.($number + 1).'_1',
@@ -333,19 +366,135 @@ class DemoDataSeeder extends Seeder
             ]];
 
             if ($status !== 'TODO') {
-                $activities[] = ['id' => 'demo_act_'.($number + 1).'_2', 'type' => 'STARTED', 'userId' => $first['id'], 'userName' => $first['nama'], 'userRole' => 'EMPLOYEE', 'timestamp' => $createdAt->addDay()->toIso8601String(), 'notes' => 'Mulai dikerjakan.'];
+                $activities[] = [
+                    'id' => 'demo_act_'.($number + 1).'_2',
+                    'type' => 'STARTED',
+                    'userId' => $first['id'],
+                    'userName' => $first['nama'],
+                    'userRole' => 'EMPLOYEE',
+                    'timestamp' => $createdAt->addDay()->toIso8601String(),
+                    'notes' => 'Mulai dikerjakan.',
+                ];
+            }
+
+            // 2. Lampiran progres / pengumpulan karyawan & lampiran revisi PIC sesuai logika proses
+            if ($status === 'IN_PROGRESS' && $revisions === 0 && ($number % 2 === 0)) {
+                $attachments[] = [
+                    'id' => 'att_wip_'.($number + 1),
+                    'name' => 'Draft_'.$shortSlug,
+                    'type' => 'LINK',
+                    'url' => 'https://www.figma.com/design/intime-draft-'.($number + 1),
+                    'uploadedBy' => $first['id'],
+                    'uploadedByName' => $first['nama'],
+                    'uploadedAt' => $createdAt->addDays(2)->format('Y-m-d H:i'),
+                    'stage' => 'DONE',
+                ];
+            }
+
+            if ($revisions > 0) {
+                // Pengumpulan versi awal sebelum revisi (otomatis bertag "Sebelumnya")
+                $attachments[] = [
+                    'id' => 'att_prev_'.($number + 1),
+                    'name' => 'Hasil_v1_'.$shortSlug.'.pdf',
+                    'type' => 'FILE',
+                    'url' => 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf',
+                    'fileType' => 'application/pdf',
+                    'fileSize' => '1.8 MB',
+                    'uploadedBy' => $first['id'],
+                    'uploadedByName' => $first['nama'],
+                    'uploadedAt' => $createdAt->addDays(3)->format('Y-m-d H:i'),
+                    'stage' => 'DONE',
+                ];
             }
 
             for ($revision = 1; $revision <= $revisions; $revision++) {
-                $activities[] = ['id' => 'demo_act_'.($number + 1).'_r'.$revision, 'type' => 'REVISION_REQUESTED', 'userId' => self::ADMIN_ID, 'userName' => 'Super Admin', 'userRole' => 'SUPER_ADMIN', 'timestamp' => $createdAt->addDays(4 + $revision)->toIso8601String(), 'notes' => 'Mohon sesuaikan beberapa bagian sesuai catatan.'];
+                $revTime = $createdAt->addDays(4 + $revision);
+                $activities[] = [
+                    'id' => 'demo_act_'.($number + 1).'_r'.$revision,
+                    'type' => 'REVISION_REQUESTED',
+                    'userId' => self::ADMIN_ID,
+                    'userName' => 'Super Admin',
+                    'userRole' => 'SUPER_ADMIN',
+                    'timestamp' => $revTime->format('Y-m-d H:i'),
+                    'notes' => 'Mohon sesuaikan beberapa bagian sesuai catatan dan referensi terlampir.',
+                    'attachments' => [[
+                        'id' => 'att_rev_ref_'.($number + 1).'_'.$revision,
+                        'name' => 'Catatan_Revisi_v'.$revision.'.pdf',
+                        'type' => 'FILE',
+                        'url' => 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf',
+                        'fileType' => 'application/pdf',
+                        'fileSize' => '640 KB',
+                        'uploadedBy' => self::ADMIN_ID,
+                        'uploadedByName' => 'Super Admin',
+                        'uploadedAt' => $revTime->format('Y-m-d H:i'),
+                        'stage' => 'REVIEWED',
+                    ]],
+                ];
+            }
+
+            if ($revisions > 0 && in_array($status, ['DONE', 'REVIEWED'], true)) {
+                // Unggahan perbaikan terbaru setelah revisi (sudah dikirim ulang ke Tinjauan Tugas / Selesai)
+                $attachments[] = [
+                    'id' => 'att_rev_new_'.($number + 1),
+                    'name' => 'Hasil_Revisi_v2_'.$shortSlug.'.pdf',
+                    'type' => 'FILE',
+                    'url' => 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf',
+                    'fileType' => 'application/pdf',
+                    'fileSize' => '2.1 MB',
+                    'uploadedBy' => $first['id'],
+                    'uploadedByName' => $first['nama'],
+                    'uploadedAt' => $createdAt->addDays(6 + $revisions)->format('Y-m-d H:i'),
+                    'stage' => 'DONE',
+                ];
+            } elseif (in_array($status, ['DONE', 'REVIEWED'], true)) {
+                // Pengumpulan final karyawan untuk status Tinjauan Tugas (DONE) & Selesai (REVIEWED)
+                $submitTimeStr = ($submittedAt ?? $today)->format('Y-m-d H:i');
+                $attachments[] = [
+                    'id' => 'att_final_file_'.($number + 1),
+                    'name' => 'Hasil_Final_'.$shortSlug.'.pdf',
+                    'type' => 'FILE',
+                    'url' => 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf',
+                    'fileType' => 'application/pdf',
+                    'fileSize' => '2.4 MB',
+                    'uploadedBy' => $first['id'],
+                    'uploadedByName' => $first['nama'],
+                    'uploadedAt' => $submitTimeStr,
+                    'stage' => 'DONE',
+                ];
+                $attachments[] = [
+                    'id' => 'att_final_link_'.($number + 1),
+                    'name' => 'Tautan_Hasil_'.$shortSlug,
+                    'type' => 'LINK',
+                    'url' => 'https://www.figma.com/design/intime-final-'.($number + 1),
+                    'uploadedBy' => $first['id'],
+                    'uploadedByName' => $first['nama'],
+                    'uploadedAt' => $submitTimeStr,
+                    'stage' => 'DONE',
+                ];
             }
 
             if ($submittedAt !== null) {
-                $activities[] = ['id' => 'demo_act_'.($number + 1).'_s', 'type' => 'SUBMITTED', 'userId' => $first['id'], 'userName' => $first['nama'], 'userRole' => 'EMPLOYEE', 'timestamp' => $submittedAt->toIso8601String(), 'notes' => 'Tugas diserahkan untuk ditinjau.'];
+                $activities[] = [
+                    'id' => 'demo_act_'.($number + 1).'_s',
+                    'type' => 'SUBMITTED',
+                    'userId' => $first['id'],
+                    'userName' => $first['nama'],
+                    'userRole' => 'EMPLOYEE',
+                    'timestamp' => $submittedAt->toIso8601String(),
+                    'notes' => 'Tugas diserahkan untuk ditinjau.',
+                ];
             }
 
             if ($status === 'REVIEWED') {
-                $activities[] = ['id' => 'demo_act_'.($number + 1).'_a', 'type' => 'APPROVED', 'userId' => self::ADMIN_ID, 'userName' => 'Super Admin', 'userRole' => 'SUPER_ADMIN', 'timestamp' => $submittedAt->addHours(3)->toIso8601String(), 'notes' => 'Disetujui.'];
+                $activities[] = [
+                    'id' => 'demo_act_'.($number + 1).'_a',
+                    'type' => 'APPROVED',
+                    'userId' => self::ADMIN_ID,
+                    'userName' => 'Super Admin',
+                    'userRole' => 'SUPER_ADMIN',
+                    'timestamp' => $submittedAt->addHours(3)->toIso8601String(),
+                    'notes' => 'Disetujui.',
+                ];
             }
 
             $task = KanbanTask::query()->create([
@@ -360,8 +509,10 @@ class DemoDataSeeder extends Seeder
                 'daftar_anggota' => array_map(fn (array $e): array => ['id' => $e['id'], 'name' => $e['nama'], 'avatar' => ''], $assignees),
                 'dibuat_oleh' => self::ADMIN_ID,
                 'tenggat_waktu' => $deadline->toDateString(),
-                'lampiran' => [],
-                'catatan_revisi' => $status === 'REVISION' ? 'Alur langkah ketiga masih membingungkan, mohon disederhanakan.' : null,
+                'lampiran' => $attachments,
+                'catatan_revisi' => ($status === 'REVISION' || ($status === 'IN_PROGRESS' && $revisions > 0))
+                    ? 'Mohon sesuaikan beberapa bagian sesuai catatan dan referensi terlampir.'
+                    : null,
                 'catatan_penyerahan' => $submittedAt !== null ? 'Sudah selesai sesuai brief, mohon dicek.' : null,
                 'aktivitas' => $activities,
                 'jumlah_revisi' => $revisions,
